@@ -1,0 +1,29 @@
+//! The command line: `submarine-sync-server <serve|migrate|cron|admin> [arguments]`.
+//! Each subcommand parses its own arguments the way its PHP script does.
+
+const USAGE: &str = "Usage: submarine-sync-server <serve|migrate|cron|admin> [arguments]
+
+  serve                  Run the HTTP server.
+  migrate [--wait=N]     Make or bring up to date the database tables.
+  cron [--loop]          Clean up once (or every hour, with --loop).
+  admin <command> ...    Accounts and checks; run 'admin help' for the list.
+";
+
+pub fn main(args: Vec<String>) -> i32 {
+    let Some((cmd, rest)) = args.split_first() else {
+        print!("{USAGE}");
+        return 2;
+    };
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
+    let _ = (&rt, rest);
+    match cmd.as_str() {
+        "help" | "--help" | "-h" => {
+            print!("{USAGE}");
+            0
+        }
+        _ => {
+            eprint!("Unknown command: {cmd}\n\n{USAGE}");
+            2
+        }
+    }
+}
