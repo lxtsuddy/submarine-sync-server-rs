@@ -20,9 +20,29 @@ pub async fn run(_args: &[String]) -> i32 {
     };
     let state = std::sync::Arc::new(crate::http::pipeline::AppState { config: std::sync::Arc::new(config), pool, tasks: Default::default() });
     let app = crate::http::pipeline::router(state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>();
-    let served = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await;
+    // SIGTERM or Ctrl-C: stop accepting, then give in-flight requests and the spawned
+    // tasks 30 s in total; whatever is still running after that is dropped.
+    let stop = tokio_util::sync::CancellationToken::new();
+    tokio::spawn({
+        let stop = stop.clone();
+        async move {
+            shutdown_signal().await;
+            stop.cancel();
+        }
+    });
+    let serving = std::future::IntoFuture::into_future(axum::serve(listener, app).with_graceful_shutdown(stop.clone().cancelled_owned()));
+    tokio::pin!(serving);
+    let first = tokio::select! {
+        r = &mut serving => Some(r),
+        _ = stop.cancelled() => None,
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    let served = match first {
+        Some(r) => r,
+        None => tokio::time::timeout_at(deadline, serving).await.unwrap_or(Ok(())),
+    };
     state.tasks.close();
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(30), state.tasks.wait()).await;
+    let _ = tokio::time::timeout_at(deadline, state.tasks.wait()).await;
     if let Err(e) = served {
         eprintln!("[submarine] {e}");
         return 1;
