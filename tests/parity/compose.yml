@@ -1,0 +1,26 @@
+name: submarine-parity
+services:
+  db:
+    image: mariadb:11.4.12
+    environment:
+      MARIADB_DATABASE: submarine_test
+      MARIADB_USER: submarine
+      MARIADB_PASSWORD: submarine
+      MARIADB_ROOT_PASSWORD: root
+    tmpfs: [/var/lib/mysql]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+  runner:
+    build: .
+    depends_on:
+      db: { condition: service_healthy }
+    working_dir: /work
+    volumes:
+      - ../..:/work:ro
+      - ../../target/parity:/out
+    environment:
+      SUBMARINE_TEST_DISPOSABLE: "1"
+      SUBMARINE_TEST_BIN: /work/target/release/submarine-sync-server
