@@ -24,6 +24,7 @@
 2. **設定錯誤就拒絕啟動**：每一條問題寫到 stderr，exit code 1。不再回 500 `misconfigured`。`serve` 和所有 CLI 子指令都適用。
 3. **不支援 `mail.transport = mail`**（PHP 的 `mail()`）。只接受 `off` 和 `smtp`；設成 `mail` 算設定錯誤，錯誤訊息改為 `SUBMARINE_MAIL_TRANSPORT must be 'off' or 'smtp'.`。
 4. **新增 `listen` 設定**（env 名稱 `SUBMARINE_LISTEN`，預設 `0.0.0.0:8080`）。PHP 版由 Apache 負責監聽，所以沒有這個設定。
+5. **CLI 和設定錯誤訊息裡提到的 PHP 指令改成 Rust 指令**：`php bin/admin.php` → `submarine-sync-server admin`，`php bin/migrate.php` → `submarine-sync-server migrate`，`config.php` → `config.toml`。其餘文字照舊。
 
 ## 第 1 節：整體結構
 
@@ -66,8 +67,9 @@ config.example.toml  內容對應 config.example.php
 - **資料庫**
   - 交易一律用 `sqlx::Transaction`；中途出錯 drop 時會自動 rollback，連線不會帶著交易回到 pool。
   - `RateLimit::hit()` 先 `acquire()` 一條連線，upsert 和 `SELECT LAST_INSERT_ID()` 都在這條連線上跑。
-  - SQL 逐字照抄 PHP，只有兩種修改：DECIMAL 結果（例如 `SUM()`）外面包 `CAST(… AS SIGNED)`；`SyncDelta` 的動態表名和欄位用固定字串組成。
-  - 連線設定：`found_rows(false)`（sqlx 預設是 true；改到幾列的語意必須跟 PDO 一樣）、連線逾時 5 秒，連線後從 session 的 `sql_mode` 拿掉 `ANSI_QUOTES` 和 `ANSI`。
+  - SQL 逐字照抄 PHP，唯一的修改是 `SyncDelta` 的動態表名和欄位改用固定字串組成。讀取欄位值一律透過 `db.rs` 的輔助函式（`db::int`、`db::string` 等）：它們依欄位型別解碼 `INT UNSIGNED`、`BIGINT UNSIGNED`、`DECIMAL`（例如 `SUM()` 的結果）等型別，所以不必在 SQL 裡加 CAST。`DATETIME` 透過 sqlx 的 `chrono` 功能解碼。
+  - 連線設定要跟 PDO 一致，sqlx 有四個預設值必須改掉：`found_rows(false)`（改到幾列的語意）、`pipes_as_concat(false)` 和 `no_engine_substitution(false)`（不能多加 sql_mode）、`timezone(None)`（session 時區沿用伺服器預設，`NOW()`、`FROM_UNIXTIME()` 才會跟 PHP 一樣）。另外：連線逾時 5 秒；連線後從 session 的 `sql_mode` 拿掉 `ANSI_QUOTES` 和 `ANSI`。
+  - CLI 用只有一條連線的 pool（`max_connections(1)`），對應 PHP CLI 的單一連線，`GET_LOCK`/`RELEASE_LOCK` 才會在同一條連線上。
   - `SyncDelta` 照搬對 42S02（表不存在）的容忍。
 - **先回應，再做慢工作**（`sendJsonThenContinue`）：handler 先 `hold_until(account_mail_floor_ms)`，再把寄信工作 `tokio::spawn` 出去，然後回傳 response。spawn 出去的工作自己借 pool 連線，跑限速計數、寄信、audit，不受客戶端斷線影響。
 - **計時**：`hold_until` 用 `tokio::time::sleep_until`；`constant_time_jitter` 隨機等 80–220 ms；所有 bcrypt 運算（hash 和 verify）都放進 `spawn_blocking`。
@@ -90,7 +92,7 @@ config.example.toml  內容對應 config.example.php
 - **`cron [--loop]`**：搶 `GET_LOCK('submarine_cron', 0)`，照順序執行同一份 SQL 清單（包含分批刪除匿名事件），印出同樣格式的報告；`--loop` 模式每小時跑一次。
 - **`admin <cmd> [--yes]`**：支援 invite、reset-code、list、suspend、unsuspend、signout、delete、hash-password、check，邏輯對應 `Admin.php` 與 `bin/admin.php`。
   - 輸出的資料庫文字經過 `clean()`，控制字元換成 `?`。
-  - 隱藏輸入密碼時用 `rpassword`。
+  - 隱藏輸入密碼：stdin 是終端機時用 `rpassword::read_password`；不是終端機時（例如測試用 pipe 餵入）直接讀一行，對應 PHP 的 `ask()`。
   - `hash-password` 輸出 `SUBMARINE_ADMIN_PASSWORD_HASH='$2y$12$…'`。
 - **`serve`**：只啟動 HTTP 伺服器，不自動跑 migrate。
 
@@ -113,26 +115,30 @@ config.example.toml  內容對應 config.example.php
 
 ## 第 4 節：測試策略
 
-### 第一層：Rust 單元測試（`cargo test`）
+### 第一層：Rust 單元測試與資料庫整合測試（`cargo test`）
+
+- 需要資料庫的 Rust 整合測試（`tests/*.rs`）只在設了 `SUBMARINE_TEST_DB_URL` 時執行，沒設時直接略過。`scripts/dev-db.sh` 用 Docker 在 `127.0.0.1:13306` 開一個 `mariadb:11.4.12` 給這些測試用。
 
 - `json-shape-test.php` 和 `config-test.php` 整份改寫成 Rust 測試，案例逐條照搬。`config-test.php` 涵蓋 env 表、正規化和每一條 problems 訊息；其中比對 README 和 docker-compose 的部分屬於第三期。
 - `util` 的純函式各寫單元測試，案例取自 PHP 測試裡用到的輸入。
-- 這一層不需要資料庫。
+- 單元測試不需要資料庫。
 
 ### 第二層：對照測試
 
 - 從 `8fcd6f5` 複製 `tests/*.php` 到 `tests/parity/`，並在 `tests/parity/README.md` 記下來源 commit 和每一處修改。
 - `lib.php` 的修改：
-  - 資料庫連線資訊改從環境變數讀。
+  - 測試程式照舊從 PHP 陣列設定檔取得資料庫連線和 pepper（見下一點）。
   - 用 `proc_open` 啟動 Rust 伺服器（`$SUBMARINE_TEST_BIN serve`），stderr 導到 `SUBMARINE_TEST_SERVER_LOG`，並等 `/health` 回應。
   - `setConfig()` / `restoreConfig()`：把 PHP 陣列轉成 TOML 寫檔，然後重啟伺服器並等 `/health`。
   - 新增 `cli([...])`，取代測試裡直接呼叫 `php bin/*.php` 的地方。
-- 斷言的修改只有三種：
+- 測試程式本身需要合併過預設值的設定（例如 `auth-test.php` 會讀 `$cfg['limits']['login_fail_floor_ms']`），所以 `tests/parity/php-lib/` 放一份 PHP 的 `src/lib/*.php`，**只給測試程式**計算設定和連資料庫用。設定檔有兩份：測試讀寫的 PHP 陣列檔，以及 `lib.php` 每次由它產生、給 Rust 伺服器的 TOML。
+- 斷言的修改只有四種：
   1. 原本期待 500 `misconfigured` 的檢查，改成驗證伺服器啟動失敗、exit code 非零，而且 stderr 包含對應的問題訊息；
   2. 刪掉用到 `mail` 傳輸的情境；
-  3. `admin-test.php` 跟管理面板有關的部分標記為第二期，暫時跳過。
+  3. `admin-test.php` 拆成兩份：CLI 部分改名為 `admin-cli-test.php`，這一期就要通過（它要自己先建立原本由面板段落建立的 `bob@stage.test`）；面板部分留在 `admin-test.php`，第二期再啟用；
+  4. 在測試行程裡直接呼叫 PHP 內部函式的檢查（`Util::validEmail`、`clientIp`、`isHttps`、`validSyncStamp`、`rateKeyIp`、`Auth::dummyHash`、`dockerGateway`），在對照環境裡測到的是 PHP 而不是 Rust。這些案例逐條移到 Rust 單元測試，再從對照測試刪掉。
 
-  其他斷言一律不改。
+  其他斷言一律不改。CLI 輸出文字的比對（例如 `Give the email`、`Database ready`）照舊，因為只有指令名稱改了。
 - 執行方式：`scripts/parity.sh [suite…]`
   1. 在主機上 `cargo build --release`。主機是 Debian 13 trixie，跟測試映像相同，執行檔可以直接放進容器跑。
   2. 用 `tests/parity/compose.yml` 啟動 `mariadb:11.4.12` 和測試容器（`php:8.4-cli-trixie` 加 `pdo_mysql`），執行檔掛進測試容器。
