@@ -1,6 +1,8 @@
 //! The command line: `submarine-sync-server <serve|migrate|cron|admin> [arguments]`.
 //! Each subcommand parses its own arguments the way its PHP script does.
 
+pub mod admin;
+pub mod cron;
 pub mod migrate;
 pub mod serve;
 
@@ -24,6 +26,8 @@ pub fn main(args: Vec<String>) -> i32 {
             0
         }
         "migrate" => rt.block_on(migrate::run(rest)),
+        "admin" => rt.block_on(admin::run(rest)),
+        "cron" => rt.block_on(cron::run(rest)),
         "serve" => rt.block_on(serve::run(rest)),
         _ => {
             eprint!("Unknown command: {cmd}\n\n{USAGE}");
