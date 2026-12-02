@@ -10,7 +10,8 @@ use serde_json::{Map, Value, json};
 use sqlx::mysql::{MySqlConnection, MySqlPool};
 use std::sync::LazyLock;
 
-static PROFILE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{1,32}$").unwrap());
+static PROFILE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{1,32}$").unwrap());
 static UUID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{1,64}$").unwrap());
 static ETYPE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9_]{1,24}$").unwrap());
 static HEX_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]*$").unwrap());
@@ -22,7 +23,13 @@ static HEX_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]*$").unw
 pub async fn profiles(ctx: &mut Ctx) -> ApiResult {
     let c = auth::require_auth(ctx).await?;
     let (u_max, u_window) = ctx.cfg().limits.rate_user_global;
-    rate_limit::enforce(ctx.pool(), &format!("user:{}:global", c.user_id), u_max, u_window).await?;
+    rate_limit::enforce(
+        ctx.pool(),
+        &format!("user:{}:global", c.user_id),
+        u_max,
+        u_window,
+    )
+    .await?;
 
     let rows = sqlx::query(
         "SELECT r.profile                                            AS profile,
@@ -51,7 +58,14 @@ pub async fn profiles(ctx: &mut Ctx) -> ApiResult {
             })
         })
         .collect();
-    ctx.audit(Some(c.user_id), Some(&c.email), "sync_profiles", true, Some(&format!("count={}", out.len()))).await?;
+    ctx.audit(
+        Some(c.user_id),
+        Some(&c.email),
+        "sync_profiles",
+        true,
+        Some(&format!("count={}", out.len())),
+    )
+    .await?;
     Ok(Reply::ok(json!({"profiles": out})))
 }
 
@@ -62,7 +76,13 @@ pub async fn profiles(ctx: &mut Ctx) -> ApiResult {
 pub async fn delete(ctx: &mut Ctx) -> ApiResult {
     let c = auth::require_auth(ctx).await?;
     let (u_max, u_window) = ctx.cfg().limits.rate_user_global;
-    rate_limit::enforce(ctx.pool(), &format!("user:{}:global", c.user_id), u_max, u_window).await?;
+    rate_limit::enforce(
+        ctx.pool(),
+        &format!("user:{}:global", c.user_id),
+        u_max,
+        u_window,
+    )
+    .await?;
 
     let max_json = ctx.cfg().limits.max_json_bytes;
     let body = ctx.read_json(max_json).await?;
@@ -70,15 +90,33 @@ pub async fn delete(ctx: &mut Ctx) -> ApiResult {
     if profile.is_empty() || !PROFILE_RE.is_match(&profile) {
         return Err(err(400, "bad_request", "profile required"));
     }
-    let partition = Part::User { user_id: c.user_id, profile: profile.clone() };
+    let partition = Part::User {
+        user_id: c.user_id,
+        profile: profile.clone(),
+    };
     let mut tx = ctx.pool().begin().await?;
     sync_delta::lock_for_delete(&mut tx, &partition).await?;
-    let stmt = sqlx::query("DELETE FROM sync_records WHERE user_id = ? AND profile = ?").bind(c.user_id).bind(&profile).execute(&mut *tx).await?;
+    let stmt = sqlx::query("DELETE FROM sync_records WHERE user_id = ? AND profile = ?")
+        .bind(c.user_id)
+        .bind(&profile)
+        .execute(&mut *tx)
+        .await?;
     let deleted = stmt.rows_affected();
-    sqlx::query("DELETE FROM sync_profiles WHERE user_id = ? AND profile = ?").bind(c.user_id).bind(&profile).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM sync_profiles WHERE user_id = ? AND profile = ?")
+        .bind(c.user_id)
+        .bind(&profile)
+        .execute(&mut *tx)
+        .await?;
     sync_delta::forget(&mut tx, &partition).await?;
     tx.commit().await?;
-    ctx.audit(Some(c.user_id), Some(&c.email), "sync_delete", true, Some(&format!("profile={profile} deleted={deleted}"))).await?;
+    ctx.audit(
+        Some(c.user_id),
+        Some(&c.email),
+        "sync_delete",
+        true,
+        Some(&format!("profile={profile} deleted={deleted}")),
+    )
+    .await?;
     Ok(Reply::ok(json!({"deleted": deleted})))
 }
 
@@ -100,7 +138,13 @@ pub async fn delete(ctx: &mut Ctx) -> ApiResult {
 pub async fn sync(ctx: &mut Ctx) -> ApiResult {
     let c = auth::require_auth(ctx).await?;
     let (u_max, u_window) = ctx.cfg().limits.rate_user_global;
-    rate_limit::enforce(ctx.pool(), &format!("user:{}:global", c.user_id), u_max, u_window).await?;
+    rate_limit::enforce(
+        ctx.pool(),
+        &format!("user:{}:global", c.user_id),
+        u_max,
+        u_window,
+    )
+    .await?;
 
     // Record sets go gzipped both ways when the client does that (see Util).
     ctx.enable_compression();
@@ -153,19 +197,33 @@ pub async fn sync(ctx: &mut Ctx) -> ApiResult {
         .fetch_optional(ctx.pool())
         .await?;
         is_new = known.is_none();
-        if is_new && held_others_with_counters(ctx.pool(), c.user_id, &profile).await? >= max_profiles {
-            ctx.audit(Some(c.user_id), Some(&c.email), "sync", false, Some(&format!("profile={profile} too_many_profiles"))).await?;
+        if is_new
+            && held_others_with_counters(ctx.pool(), c.user_id, &profile).await? >= max_profiles
+        {
+            ctx.audit(
+                Some(c.user_id),
+                Some(&c.email),
+                "sync",
+                false,
+                Some(&format!("profile={profile} too_many_profiles")),
+            )
+            .await?;
             return Err(err(
                 507,
                 "quota_exceeded",
-                &format!("Cloud profile limit reached ({max_profiles} per account). Delete a profile from the cloud, then sync again."),
+                &format!(
+                    "Cloud profile limit reached ({max_profiles} per account). Delete a profile from the cloud, then sync again."
+                ),
             ));
         }
     }
 
     // Delta sync: the profile's revision counter, made before the transaction and
     // locked inside it for the whole exchange (src/sync_delta.rs).
-    let partition = Part::User { user_id: c.user_id, profile: profile.clone() };
+    let partition = Part::User {
+        user_id: c.user_id,
+        profile: profile.clone(),
+    };
     sync_delta::ensure(ctx.pool(), &partition, has_records).await?;
 
     let mut tx = ctx.pool().begin().await?;
@@ -173,7 +231,10 @@ pub async fn sync(ctx: &mut Ctx) -> ApiResult {
     // to different profiles can't both read the usage before either has written
     // and pass the caps together. (Every path that takes more locks takes this
     // one first; src/account.rs does the same.)
-    let lock_me = sqlx::query("SELECT id FROM users WHERE id = ? FOR UPDATE").bind(c.user_id).fetch_optional(&mut *tx).await?;
+    let lock_me = sqlx::query("SELECT id FROM users WHERE id = ? FOR UPDATE")
+        .bind(c.user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
     if lock_me.is_none() {
         // The account was deleted while this request waited: nothing of this
         // exchange stays, the counter row made above included.
@@ -188,7 +249,11 @@ pub async fn sync(ctx: &mut Ctx) -> ApiResult {
     // counter rows already, before their own transaction.
     if has_records {
         let has_rows =
-            sqlx::query("SELECT 1 FROM sync_records WHERE user_id = ? AND profile = ? LIMIT 1").bind(c.user_id).bind(&profile).fetch_optional(&mut *tx).await?;
+            sqlx::query("SELECT 1 FROM sync_records WHERE user_id = ? AND profile = ? LIMIT 1")
+                .bind(c.user_id)
+                .bind(&profile)
+                .fetch_optional(&mut *tx)
+                .await?;
         is_new = has_rows.is_none();
     }
     if is_new && held_others_by_records(&mut tx, c.user_id, &profile).await? >= max_profiles {
@@ -196,11 +261,20 @@ pub async fn sync(ctx: &mut Ctx) -> ApiResult {
         // row, made above, goes again so it doesn't count as held.
         tx.rollback().await?;
         drop_empty_counter(ctx.pool(), c.user_id, &profile).await?;
-        ctx.audit(Some(c.user_id), Some(&c.email), "sync", false, Some(&format!("profile={profile} too_many_profiles"))).await?;
+        ctx.audit(
+            Some(c.user_id),
+            Some(&c.email),
+            "sync",
+            false,
+            Some(&format!("profile={profile} too_many_profiles")),
+        )
+        .await?;
         return Err(err(
             507,
             "quota_exceeded",
-            &format!("Cloud profile limit reached ({max_profiles} per account). Delete a profile from the cloud, then sync again."),
+            &format!(
+                "Cloud profile limit reached ({max_profiles} per account). Delete a profile from the cloud, then sync again."
+            ),
         ));
     }
     let mut delta = sync_delta::open(&mut tx, partition, &body).await?;
@@ -229,7 +303,9 @@ pub async fn sync(ctx: &mut Ctx) -> ApiResult {
         };
         let blob = match blob {
             None => None,
-            Some(Value::String(s)) if s.len() <= 2 * 1024 * 1024 && HEX_RE.is_match(s) => Some(s.clone()),
+            Some(Value::String(s)) if s.len() <= 2 * 1024 * 1024 && HEX_RE.is_match(s) => {
+                Some(s.clone())
+            }
             Some(_) => continue,
         };
         let rev = delta.next_rev();
@@ -262,21 +338,39 @@ pub async fn sync(ctx: &mut Ctx) -> ApiResult {
     if used_after_n > max_rows && used_after_n > used_before_n {
         tx.rollback().await?;
         drop_empty_counter(ctx.pool(), c.user_id, &profile).await?;
-        ctx.audit(Some(c.user_id), Some(&c.email), "sync", false, Some(&format!("profile={profile} too_many_rows"))).await?;
+        ctx.audit(
+            Some(c.user_id),
+            Some(&c.email),
+            "sync",
+            false,
+            Some(&format!("profile={profile} too_many_rows")),
+        )
+        .await?;
         return Err(err(
             507,
             "quota_exceeded",
-            &format!("Cloud record limit reached ({max_rows} per account). Delete a profile from the cloud, then sync again."),
+            &format!(
+                "Cloud record limit reached ({max_rows} per account). Delete a profile from the cloud, then sync again."
+            ),
         ));
     }
     if used_after_hex / 2 > quota_bytes && used_after_hex > used_before_hex {
         tx.rollback().await?;
         drop_empty_counter(ctx.pool(), c.user_id, &profile).await?;
-        ctx.audit(Some(c.user_id), Some(&c.email), "sync", false, Some(&format!("profile={profile} quota_exceeded"))).await?;
+        ctx.audit(
+            Some(c.user_id),
+            Some(&c.email),
+            "sync",
+            false,
+            Some(&format!("profile={profile} quota_exceeded")),
+        )
+        .await?;
         return Err(err(
             507,
             "quota_exceeded",
-            &format!("Cloud storage limit reached ({quota_text} per account). Remove some items, or delete a profile from the cloud, then sync again."),
+            &format!(
+                "Cloud storage limit reached ({quota_text} per account). Remove some items, or delete a profile from the cloud, then sync again."
+            ),
         ));
     }
 
@@ -287,7 +381,11 @@ pub async fn sync(ctx: &mut Ctx) -> ApiResult {
     } else {
         // A client whose delta couldn't be served gets everything, whatever
         // watermark it sent.
-        let watermark = if php::field(&body, "since_rev").is_some() { String::new() } else { since };
+        let watermark = if php::field(&body, "since_rev").is_some() {
+            String::new()
+        } else {
+            since
+        };
         sqlx::query(
             "SELECT uuid, entity_type, updated_at, deleted, `blob`
            FROM sync_records
@@ -325,8 +423,13 @@ pub async fn sync(ctx: &mut Ctx) -> ApiResult {
     }
 
     tx.commit().await?;
-    let detail = format!("profile={profile} push={accepted} pull={}{}", out.len(), if delta.is_delta() { " delta" } else { "" });
-    ctx.audit(Some(c.user_id), Some(&c.email), "sync", true, Some(&detail)).await?;
+    let detail = format!(
+        "profile={profile} push={accepted} pull={}{}",
+        out.len(),
+        if delta.is_delta() { " delta" } else { "" }
+    );
+    ctx.audit(Some(c.user_id), Some(&c.email), "sync", true, Some(&detail))
+        .await?;
     let mut answer = Map::new();
     answer.insert("records".into(), Value::Array(out));
     answer.extend(delta.meta());
@@ -345,7 +448,11 @@ async fn used(tx: &mut MySqlConnection, user_id: i64) -> Result<(i64, i64), sqlx
 /// `$heldOthers(true)`: how many profiles the account holds besides this one,
 /// by their records or a revision counter (which any push with records makes,
 /// stored or not).
-async fn held_others_with_counters(pool: &MySqlPool, user_id: i64, profile: &str) -> Result<i64, sqlx::Error> {
+async fn held_others_with_counters(
+    pool: &MySqlPool,
+    user_id: i64,
+    profile: &str,
+) -> Result<i64, sqlx::Error> {
     let row = sqlx::query(
         "SELECT COUNT(*) FROM (
             SELECT profile FROM sync_records WHERE user_id = ? AND profile <> ?
@@ -362,18 +469,28 @@ async fn held_others_with_counters(pool: &MySqlPool, user_id: i64, profile: &str
 }
 
 /// `$heldOthers(false)`: the same, by records only (inside the transaction).
-async fn held_others_by_records(tx: &mut MySqlConnection, user_id: i64, profile: &str) -> Result<i64, sqlx::Error> {
-    let row = sqlx::query("SELECT COUNT(DISTINCT profile) FROM sync_records WHERE user_id = ? AND profile <> ?")
-        .bind(user_id)
-        .bind(profile)
-        .fetch_one(&mut *tx)
-        .await?;
+async fn held_others_by_records(
+    tx: &mut MySqlConnection,
+    user_id: i64,
+    profile: &str,
+) -> Result<i64, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT COUNT(DISTINCT profile) FROM sync_records WHERE user_id = ? AND profile <> ?",
+    )
+    .bind(user_id)
+    .bind(profile)
+    .fetch_one(&mut *tx)
+    .await?;
     Ok(db::int(&row, 0))
 }
 
 /// After a rollback: the counter row made by `ensure` goes again while the
 /// profile has no records, so it doesn't hold a profile slot that no list shows.
-async fn drop_empty_counter(pool: &MySqlPool, user_id: i64, profile: &str) -> Result<(), sqlx::Error> {
+async fn drop_empty_counter(
+    pool: &MySqlPool,
+    user_id: i64,
+    profile: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "DELETE FROM sync_revs WHERE user_id = ? AND profile = ?
                    AND NOT EXISTS (SELECT 1 FROM sync_records WHERE user_id = ? AND profile = ?)",

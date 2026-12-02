@@ -29,7 +29,8 @@ pub async fn log(
     if user_id.is_none()
         && !success
         && matches!(mode, Mode::Web)
-        && rate_limit::hit(pool, &format!("audit:anon:{}", util::rate_key_ip(ip)), 3600).await? > ANON_FAILURES_PER_HOUR
+        && rate_limit::hit(pool, &format!("audit:anon:{}", util::rate_key_ip(ip)), 3600).await?
+            > ANON_FAILURES_PER_HOUR
     {
         return Ok(());
     }

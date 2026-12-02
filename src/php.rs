@@ -52,14 +52,22 @@ static NUMERIC_PREFIX: LazyLock<Regex> =
 /// (int) of a string: leading whitespace, then the longest numeric prefix.
 pub fn int_from_str(s: &str) -> i64 {
     let t = s.trim_start_matches([' ', '\t', '\n', '\r', '\x0B', '\x0C']);
-    let Some(m) = NUMERIC_PREFIX.find(t) else { return 0 };
+    let Some(m) = NUMERIC_PREFIX.find(t) else {
+        return 0;
+    };
     let p = m.as_str();
     if p.contains(['.', 'e', 'E']) {
         return float_to_int(p.parse::<f64>().unwrap_or(0.0));
     }
     match p.parse::<i128>() {
         Ok(v) => v.clamp(i64::MIN as i128, i64::MAX as i128) as i64,
-        Err(_) => if p.starts_with('-') { i64::MIN } else { i64::MAX },
+        Err(_) => {
+            if p.starts_with('-') {
+                i64::MIN
+            } else {
+                i64::MAX
+            }
+        }
     }
 }
 
@@ -68,7 +76,9 @@ pub fn int_cast(v: Option<&Value>) -> i64 {
     match v {
         None | Some(Value::Null) => 0,
         Some(Value::Bool(b)) => i64::from(*b),
-        Some(Value::Number(n)) => n.as_i64().unwrap_or_else(|| wrap_float_to_int(n.as_f64().unwrap_or(0.0))),
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .unwrap_or_else(|| wrap_float_to_int(n.as_f64().unwrap_or(0.0))),
         Some(Value::String(s)) => int_from_str(s),
         Some(Value::Array(a)) => i64::from(!a.is_empty()),
         Some(Value::Object(o)) => i64::from(!o.is_empty()),
@@ -99,7 +109,11 @@ pub fn to_string(v: &Value) -> String {
                 u.to_string()
             } else {
                 let f = n.as_f64().unwrap_or(0.0);
-                if f.fract() == 0.0 && f.abs() < 1e15 { format!("{}", f as i64) } else { format!("{f}") }
+                if f.fract() == 0.0 && f.abs() < 1e15 {
+                    format!("{}", f as i64)
+                } else {
+                    format!("{f}")
+                }
             }
         }
         Value::String(s) => s.clone(),
@@ -153,12 +167,21 @@ fn nesting_depth(raw: &[u8]) -> usize {
     let (mut depth, mut max, mut in_str, mut esc) = (0usize, 0usize, false, false);
     for &c in raw {
         if in_str {
-            if esc { esc = false } else if c == b'\\' { esc = true } else if c == b'"' { in_str = false }
+            if esc {
+                esc = false
+            } else if c == b'\\' {
+                esc = true
+            } else if c == b'"' {
+                in_str = false
+            }
             continue;
         }
         match c {
             b'"' => in_str = true,
-            b'[' | b'{' => { depth += 1; max = max.max(depth); }
+            b'[' | b'{' => {
+                depth += 1;
+                max = max.max(depth);
+            }
             b']' | b'}' => depth = depth.saturating_sub(1),
             _ => {}
         }
@@ -230,10 +253,26 @@ mod tests {
 
     #[test]
     fn empty_follows_php() {
-        for v in [json!(null), json!(false), json!(0), json!(0.0), json!(""), json!("0"), json!([]), json!({})] {
+        for v in [
+            json!(null),
+            json!(false),
+            json!(0),
+            json!(0.0),
+            json!(""),
+            json!("0"),
+            json!([]),
+            json!({}),
+        ] {
             assert!(empty(Some(&v)), "{v}");
         }
-        for v in [json!(true), json!(1), json!("a"), json!("00"), json!([0]), json!({"a": 0})] {
+        for v in [
+            json!(true),
+            json!(1),
+            json!("a"),
+            json!("00"),
+            json!([0]),
+            json!({"a": 0}),
+        ] {
             assert!(!empty(Some(&v)), "{v}");
         }
         assert!(empty(None));
@@ -256,7 +295,10 @@ mod tests {
 
     #[test]
     fn json_encode_matches_php_flags() {
-        assert_eq!(json_encode(&json!({"a": "é/\u{2028}"})), "{\"a\":\"é/\\u2028\"}");
+        assert_eq!(
+            json_encode(&json!({"a": "é/\u{2028}"})),
+            "{\"a\":\"é/\\u2028\"}"
+        );
     }
 
     #[test]

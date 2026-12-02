@@ -18,8 +18,13 @@ pub async fn run(_args: &[String]) -> i32 {
             return 1;
         }
     };
-    let state = std::sync::Arc::new(crate::http::pipeline::AppState { config: std::sync::Arc::new(config), pool, tasks: Default::default() });
-    let app = crate::http::pipeline::router(state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let state = std::sync::Arc::new(crate::http::pipeline::AppState {
+        config: std::sync::Arc::new(config),
+        pool,
+        tasks: Default::default(),
+    });
+    let app = crate::http::pipeline::router(state.clone())
+        .into_make_service_with_connect_info::<std::net::SocketAddr>();
     // SIGTERM or Ctrl-C: stop accepting, then give in-flight requests and the spawned
     // tasks 30 s in total; whatever is still running after that is dropped.
     let stop = tokio_util::sync::CancellationToken::new();
@@ -30,7 +35,9 @@ pub async fn run(_args: &[String]) -> i32 {
             stop.cancel();
         }
     });
-    let serving = std::future::IntoFuture::into_future(axum::serve(listener, app).with_graceful_shutdown(stop.clone().cancelled_owned()));
+    let serving = std::future::IntoFuture::into_future(
+        axum::serve(listener, app).with_graceful_shutdown(stop.clone().cancelled_owned()),
+    );
     tokio::pin!(serving);
     let first = tokio::select! {
         r = &mut serving => Some(r),
@@ -39,7 +46,9 @@ pub async fn run(_args: &[String]) -> i32 {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
     let served = match first {
         Some(r) => r,
-        None => tokio::time::timeout_at(deadline, serving).await.unwrap_or(Ok(())),
+        None => tokio::time::timeout_at(deadline, serving)
+            .await
+            .unwrap_or(Ok(())),
     };
     state.tasks.close();
     let _ = tokio::time::timeout_at(deadline, state.tasks.wait()).await;

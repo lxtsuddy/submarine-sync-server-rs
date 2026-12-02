@@ -1,7 +1,9 @@
 //! Bootstrap::connect: a MySQL session that behaves like PHP's PDO one.
 
 use crate::config::{Config, DbConfig};
-use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlPoolOptions, MySqlRow, MySqlSslMode};
+use sqlx::mysql::{
+    MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlPoolOptions, MySqlRow, MySqlSslMode,
+};
 use sqlx::{ColumnIndex, Row, TypeInfo, ValueRef};
 use std::time::Duration;
 
@@ -17,16 +19,32 @@ pub fn tune(o: MySqlConnectOptions) -> MySqlConnectOptions {
 }
 
 pub fn connect_options(c: &DbConfig) -> MySqlConnectOptions {
-    tune(MySqlConnectOptions::new().host(&c.host).port(c.port).database(&c.name).username(&c.user).password(&c.password))
+    tune(
+        MySqlConnectOptions::new()
+            .host(&c.host)
+            .port(c.port)
+            .database(&c.name)
+            .username(&c.user)
+            .password(&c.password),
+    )
 }
 
 /// The queries write text in double quotes ("active"), which ANSI_QUOTES would read as names.
 pub async fn fix_sql_mode(conn: &mut MySqlConnection) -> Result<(), sqlx::Error> {
-    let mode: String = sqlx::query_scalar("SELECT @@SESSION.sql_mode").fetch_one(&mut *conn).await?;
+    let mode: String = sqlx::query_scalar("SELECT @@SESSION.sql_mode")
+        .fetch_one(&mut *conn)
+        .await?;
     let modes: Vec<&str> = mode.split(',').collect();
-    let keep: Vec<&str> = modes.iter().copied().filter(|m| !m.is_empty() && *m != "ANSI_QUOTES" && *m != "ANSI").collect();
+    let keep: Vec<&str> = modes
+        .iter()
+        .copied()
+        .filter(|m| !m.is_empty() && *m != "ANSI_QUOTES" && *m != "ANSI")
+        .collect();
     if keep.len() != modes.len() {
-        sqlx::query("SET SESSION sql_mode = ?").bind(keep.join(",")).execute(&mut *conn).await?;
+        sqlx::query("SET SESSION sql_mode = ?")
+            .bind(keep.join(","))
+            .execute(&mut *conn)
+            .await?;
     }
     Ok(())
 }
@@ -65,7 +83,10 @@ pub fn opt_int<I: ColumnIndex<MySqlRow> + Copy>(row: &MySqlRow, i: I) -> Option<
         "SMALLINT" => row.try_get::<i16, _>(i).ok().map(i64::from),
         "TINYINT" => row.try_get::<i8, _>(i).ok().map(i64::from),
         "BOOLEAN" => row.try_get::<bool, _>(i).ok().map(i64::from),
-        _ => row.try_get_unchecked::<String, _>(i).ok().map(|s| crate::php::int_from_str(&s)),
+        _ => row
+            .try_get_unchecked::<String, _>(i)
+            .ok()
+            .map(|s| crate::php::int_from_str(&s)),
     }
 }
 
@@ -90,12 +111,16 @@ pub fn string<I: ColumnIndex<MySqlRow> + Copy>(row: &MySqlRow, i: I) -> String {
 }
 
 pub fn datetime<I: ColumnIndex<MySqlRow> + Copy>(row: &MySqlRow, i: I) -> String {
-    row.try_get::<chrono::NaiveDateTime, _>(i).map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default()
+    row.try_get::<chrono::NaiveDateTime, _>(i)
+        .map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string())
+        .unwrap_or_default()
 }
 
 /// The server's error number (errorInfo[1]): 1020, 1205, 1213, ...
 pub fn error_number(e: &sqlx::Error) -> Option<u16> {
-    e.as_database_error()?.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>().map(|d| d.number())
+    e.as_database_error()?
+        .try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
+        .map(|d| d.number())
 }
 
 /// The SQLSTATE (PDOException::getCode()): "23000", "42S02", "40001", ...
@@ -108,8 +133,16 @@ pub fn sqlstate(e: &sqlx::Error) -> Option<String> {
 /// `Error::Database` with 1040 (too many connections), 1044/1045 (access denied),
 /// 1049 (unknown database), 1129 (host blocked), 1130 (host not allowed).
 pub fn is_unavailable(e: &sqlx::Error) -> bool {
-    matches!(e, sqlx::Error::PoolTimedOut | sqlx::Error::Io(_) | sqlx::Error::Tls(_) | sqlx::Error::PoolClosed)
-        || matches!(error_number(e), Some(1040 | 1044 | 1045 | 1049 | 1129 | 1130))
+    matches!(
+        e,
+        sqlx::Error::PoolTimedOut
+            | sqlx::Error::Io(_)
+            | sqlx::Error::Tls(_)
+            | sqlx::Error::PoolClosed
+    ) || matches!(
+        error_number(e),
+        Some(1040 | 1044 | 1045 | 1049 | 1129 | 1130)
+    )
 }
 
 #[cfg(test)]
@@ -120,7 +153,9 @@ mod tests {
     fn unavailable_variants() {
         assert!(is_unavailable(&sqlx::Error::PoolTimedOut));
         assert!(is_unavailable(&sqlx::Error::PoolClosed));
-        assert!(is_unavailable(&sqlx::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionRefused))));
+        assert!(is_unavailable(&sqlx::Error::Io(std::io::Error::from(
+            std::io::ErrorKind::ConnectionRefused
+        ))));
         assert!(!is_unavailable(&sqlx::Error::RowNotFound));
         assert!(!is_unavailable(&sqlx::Error::Protocol("x".into())));
     }

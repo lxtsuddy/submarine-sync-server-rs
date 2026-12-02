@@ -23,8 +23,9 @@ static PUBLIC_KEY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{
 static WRAPPED_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]+$").unwrap());
 static SALT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{2,64}$").unwrap());
 static SHARE_ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{16,64}$").unwrap());
-static NAME_STRIP_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[\p{Cc}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]").unwrap());
+static NAME_STRIP_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\p{Cc}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]").unwrap()
+});
 static UUID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{1,64}$").unwrap());
 static ETYPE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9_]{1,24}$").unwrap());
 static HEX_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]*$").unwrap());
@@ -34,13 +35,22 @@ static HEX_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]*$").unw
 /// its owner and invite the old members' devices into a share sealed to a key
 /// they hold.
 pub(crate) async fn share_deleted(pool: &MySqlPool, share_id: &str) -> Result<bool, sqlx::Error> {
-    let row = sqlx::query("SELECT 1 FROM deleted_shares WHERE share_id = ?").bind(share_id).fetch_optional(pool).await?;
+    let row = sqlx::query("SELECT 1 FROM deleted_shares WHERE share_id = ?")
+        .bind(share_id)
+        .fetch_optional(pool)
+        .await?;
     Ok(row.is_some())
 }
 
 /// The same, on a transaction's connection (used inside the /shares/create transaction).
-pub(crate) async fn share_deleted_conn(conn: &mut MySqlConnection, share_id: &str) -> Result<bool, sqlx::Error> {
-    let row = sqlx::query("SELECT 1 FROM deleted_shares WHERE share_id = ?").bind(share_id).fetch_optional(&mut *conn).await?;
+pub(crate) async fn share_deleted_conn(
+    conn: &mut MySqlConnection,
+    share_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let row = sqlx::query("SELECT 1 FROM deleted_shares WHERE share_id = ?")
+        .bind(share_id)
+        .fetch_optional(&mut *conn)
+        .await?;
     Ok(row.is_some())
 }
 
@@ -57,25 +67,55 @@ const SHARE_ROLE_SQL: &str = "SELECT m.role, m.status, m.sealed_dek
           WHERE m.share_id = ? AND m.member_user_id = ?";
 
 fn membership(row: Option<sqlx::mysql::MySqlRow>) -> Option<Membership> {
-    row.map(|r| Membership { role: db::string(&r, "role"), status: db::string(&r, "status"), sealed_dek: db::string(&r, "sealed_dek") })
+    row.map(|r| Membership {
+        role: db::string(&r, "role"),
+        status: db::string(&r, "status"),
+        sealed_dek: db::string(&r, "sealed_dek"),
+    })
 }
 
 /// My membership row for a share, or none. Only for a share that still exists:
 /// a membership row that outlived its share (an invitation that crossed the
 /// share's deletion) opens nothing, and the cron job removes it.
-pub(crate) async fn share_role(pool: &MySqlPool, share_id: &str, uid: i64) -> Result<Option<Membership>, sqlx::Error> {
-    Ok(membership(sqlx::query(SHARE_ROLE_SQL).bind(share_id).bind(uid).fetch_optional(pool).await?))
+pub(crate) async fn share_role(
+    pool: &MySqlPool,
+    share_id: &str,
+    uid: i64,
+) -> Result<Option<Membership>, sqlx::Error> {
+    Ok(membership(
+        sqlx::query(SHARE_ROLE_SQL)
+            .bind(share_id)
+            .bind(uid)
+            .fetch_optional(pool)
+            .await?,
+    ))
 }
 
 /// The same, on a transaction's connection (used inside the /shares/sync transaction).
-pub(crate) async fn share_role_conn(conn: &mut MySqlConnection, share_id: &str, uid: i64) -> Result<Option<Membership>, sqlx::Error> {
-    Ok(membership(sqlx::query(SHARE_ROLE_SQL).bind(share_id).bind(uid).fetch_optional(&mut *conn).await?))
+pub(crate) async fn share_role_conn(
+    conn: &mut MySqlConnection,
+    share_id: &str,
+    uid: i64,
+) -> Result<Option<Membership>, sqlx::Error> {
+    Ok(membership(
+        sqlx::query(SHARE_ROLE_SQL)
+            .bind(share_id)
+            .bind(uid)
+            .fetch_optional(&mut *conn)
+            .await?,
+    ))
 }
 
 pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     let c = auth::require_auth(ctx).await?;
     let (u_max, u_window) = ctx.cfg().limits.rate_user_global;
-    rate_limit::enforce(ctx.pool(), &format!("user:{}:global", c.user_id), u_max, u_window).await?;
+    rate_limit::enforce(
+        ctx.pool(),
+        &format!("user:{}:global", c.user_id),
+        u_max,
+        u_window,
+    )
+    .await?;
 
     let post = ctx.method == axum::http::Method::POST;
     let get = ctx.method == axum::http::Method::GET;
@@ -97,7 +137,11 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             || wpk.len() > 100000
             || !SALT_RE.is_match(&salt)
         {
-            return Err(err(400, "invalid_input", "public_key (32-byte hex), wrapped_privkey (hex), enc_salt (hex) required"));
+            return Err(err(
+                400,
+                "invalid_input",
+                "public_key (32-byte hex), wrapped_privkey (hex), enc_salt (hex) required",
+            ));
         }
         // Idempotent upsert, gated by account auth. Changing the public key is
         // allowed (e.g. the user reset a forgotten encryption passphrase and had to
@@ -105,10 +149,12 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         // the OLD key, so the rotation flow (S4) is responsible for re-sealing every
         // grant to the new key. We record a distinct audit event when the public key
         // actually changes so there's a trail of any identity rotation.
-        let had = sqlx::query("SELECT public_key, wrapped_privkey, enc_salt FROM user_keys WHERE user_id = ?")
-            .bind(c.user_id)
-            .fetch_optional(ctx.pool())
-            .await?;
+        let had = sqlx::query(
+            "SELECT public_key, wrapped_privkey, enc_salt FROM user_keys WHERE user_id = ?",
+        )
+        .bind(c.user_id)
+        .fetch_optional(ctx.pool())
+        .await?;
         let prev = had.as_ref().map(|r| db::string(r, "public_key"));
         let rotated = prev.as_ref().is_some_and(|p| *p != public);
         let given = php::str_of(&body, "current_password");
@@ -118,25 +164,44 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         // check (parallel tries can't slip past the lockout).
         macro_rules! check_password {
             () => {{
-                rate_limit::enforce(ctx.pool(), &format!("keys-password:user:{}", c.user_id), 5, 3600).await?;
+                rate_limit::enforce(
+                    ctx.pool(),
+                    &format!("keys-password:user:{}", c.user_id),
+                    5,
+                    3600,
+                )
+                .await?;
                 if !auth::confirm_password(ctx.pool(), ctx.cfg(), c.user_id, &given).await? {
                     ctx.audit(
                         Some(c.user_id),
                         Some(&c.email),
                         "keys_replace_denied",
                         false,
-                        Some(if given.is_empty() { "no_password" } else { "bad_password" }),
+                        Some(if given.is_empty() {
+                            "no_password"
+                        } else {
+                            "bad_password"
+                        }),
                     )
                     .await?;
-                    return Err(err(403, "reauth_required", "Setting your sharing key needs your account password (current_password)."));
+                    return Err(err(
+                        403,
+                        "reauth_required",
+                        "Setting your sharing key needs your account password (current_password).",
+                    ));
                 }
             }};
         }
 
         if let Some(had) = &had {
-            if db::string(had, "public_key") == public && db::string(had, "wrapped_privkey") == wpk && db::string(had, "enc_salt") == salt {
+            if db::string(had, "public_key") == public
+                && db::string(had, "wrapped_privkey") == wpk
+                && db::string(had, "enc_salt") == salt
+            {
                 // The same key again (a retry): nothing changes, nothing is asked.
-                return Ok(Reply::ok(json!({"ok": true, "created": false, "rotated": false})));
+                return Ok(Reply::ok(
+                    json!({"ok": true, "created": false, "rotated": false}),
+                ));
             }
             // Replacing a key that is already published (a new key, or the same
             // one wrapped differently) takes the account password, not only a
@@ -165,17 +230,34 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
                 if db::sqlstate(&e).as_deref() != Some("23000") {
                     return Err(e.into());
                 }
-                return Err(err(409, "key_exists", "A sharing key was set up at the same moment. Try again."));
+                return Err(err(
+                    409,
+                    "key_exists",
+                    "A sharing key was set up at the same moment. Try again.",
+                ));
             }
-            ctx.audit(Some(c.user_id), Some(&c.email), "keys_publish", true, Some(if !given.is_empty() { "new password_checked" } else { "new" })).await?;
+            ctx.audit(
+                Some(c.user_id),
+                Some(&c.email),
+                "keys_publish",
+                true,
+                Some(if !given.is_empty() {
+                    "new password_checked"
+                } else {
+                    "new"
+                }),
+            )
+            .await?;
             // Whoever owns the mailbox hears about it, when mail is on: a key set
             // up with a stolen token doesn't go unnoticed.
             let answer = json!({"ok": true, "created": true, "rotated": false});
             if mailer::enabled(ctx.cfg()) {
                 let (state, email, ip) = (ctx.state.clone(), c.email.clone(), ctx.ip.clone());
-                return Ok(Reply::ok(answer).header("connection", "close").then(async move {
-                    mailer::send_key_notice(&state.pool, &state.config, &email, &ip).await;
-                }));
+                return Ok(Reply::ok(answer)
+                    .header("connection", "close")
+                    .then(async move {
+                        mailer::send_key_notice(&state.pool, &state.config, &email, &ip).await;
+                    }));
             }
             return Ok(Reply::ok(answer));
         }
@@ -187,18 +269,33 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             .bind(c.user_id)
             .execute(ctx.pool())
             .await?;
-        ctx.audit(Some(c.user_id), Some(&c.email), if rotated { "keys_rotate" } else { "keys_publish" }, true, Some("update")).await?;
-        return Ok(Reply::ok(json!({"ok": true, "created": false, "rotated": rotated})));
+        ctx.audit(
+            Some(c.user_id),
+            Some(&c.email),
+            if rotated {
+                "keys_rotate"
+            } else {
+                "keys_publish"
+            },
+            true,
+            Some("update"),
+        )
+        .await?;
+        return Ok(Reply::ok(
+            json!({"ok": true, "created": false, "rotated": rotated}),
+        ));
     }
 
     // ------------------------------------------------------------------
     // GET /keys/me  — fetch my own key material to restore on a new device.
     // ------------------------------------------------------------------
     if get && path == "/keys/me" {
-        let row = sqlx::query("SELECT public_key, wrapped_privkey, enc_salt FROM user_keys WHERE user_id = ?")
-            .bind(c.user_id)
-            .fetch_optional(ctx.pool())
-            .await?;
+        let row = sqlx::query(
+            "SELECT public_key, wrapped_privkey, enc_salt FROM user_keys WHERE user_id = ?",
+        )
+        .bind(c.user_id)
+        .fetch_optional(ctx.pool())
+        .await?;
         let Some(row) = row else {
             return Ok(Reply::ok(json!({"exists": false})));
         };
@@ -250,7 +347,8 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             co_member = co.is_some();
         }
         if !co_member {
-            rate_limit::enforce(ctx.pool(), &format!("user:{}:lookup", c.user_id), 60, 3600).await?;
+            rate_limit::enforce(ctx.pool(), &format!("user:{}:lookup", c.user_id), 60, 3600)
+                .await?;
         }
         let Some(row) = row else {
             return Err(err(404, "not_found", "No shareable account for that email"));
@@ -275,7 +373,9 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         // Other members see this name. Control characters and the ones that
         // flip text direction are taken out, so a name can't pass itself off as
         // something else on screen (ZWNJ, used in Persian, stays).
-        let stripped = NAME_STRIP_RE.replace_all(&php::str_of(&body, "name"), "").into_owned();
+        let stripped = NAME_STRIP_RE
+            .replace_all(&php::str_of(&body, "name"), "")
+            .into_owned();
         let name = php::trim(&stripped).to_string();
         let sdek = php::str_of(&body, "sealed_dek");
         if !SHARE_ID_RE.is_match(&sid) {
@@ -298,7 +398,9 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
                 Ok(Ok(())) => break,
                 Ok(Err(answer)) => return Err(answer),
                 Err(e) => {
-                    if db::sqlstate(&e).as_deref() != Some("40001") && db::error_number(&e) != Some(1020) {
+                    if db::sqlstate(&e).as_deref() != Some("40001")
+                        && db::error_number(&e) != Some(1020)
+                    {
                         return Err(e.into());
                     }
                     if attempt >= 2 {
@@ -306,12 +408,20 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
                             Reply::json(503, json!({"error": "busy", "message": "The server was busy; try again."})).header("retry-after", "1"),
                         ));
                     }
-                    tokio::time::sleep(Duration::from_micros(rand::random_range(20000..=80000))).await;
+                    tokio::time::sleep(Duration::from_micros(rand::random_range(20000..=80000)))
+                        .await;
                 }
             }
             attempt += 1;
         }
-        ctx.audit(Some(c.user_id), Some(&c.email), "share_create", true, Some(&format!("share={sid}"))).await?;
+        ctx.audit(
+            Some(c.user_id),
+            Some(&c.email),
+            "share_create",
+            true,
+            Some(&format!("share={sid}")),
+        )
+        .await?;
         return Ok(Reply::ok(json!({"ok": true, "share_id": sid})));
     }
 
@@ -329,13 +439,20 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             || sdek.len() < 2
             || sdek.len() > 100000
         {
-            return Err(err(400, "invalid_input", "share_id, email, role (editor|user), sealed_dek required"));
+            return Err(err(
+                400,
+                "invalid_input",
+                "share_id, email, role (editor|user), sealed_dek required",
+            ));
         }
         let me = share_role(ctx.pool(), &sid, c.user_id).await?;
         if me.as_ref().is_none_or(|m| m.role != "owner") {
             return Err(err(403, "forbidden", "only the share owner can invite"));
         }
-        let invitee = sqlx::query(r#"SELECT id FROM users WHERE email = ? AND status = "active""#).bind(&email).fetch_optional(ctx.pool()).await?;
+        let invitee = sqlx::query(r#"SELECT id FROM users WHERE email = ? AND status = "active""#)
+            .bind(&email)
+            .fetch_optional(ctx.pool())
+            .await?;
         let invitee_id = invitee.as_ref().map(|r| db::int(r, 0));
         // Like a lookup, an invite says whether an address has an account, and
         // each one lands in somebody's list: 60 an hour. Re-inviting someone
@@ -343,15 +460,18 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         // for every member after one leaves.
         let mut on_share = false;
         if let Some(id) = invitee_id {
-            let m = sqlx::query("SELECT 1 FROM profile_members WHERE share_id = ? AND member_user_id = ?")
-                .bind(&sid)
-                .bind(id)
-                .fetch_optional(ctx.pool())
-                .await?;
+            let m = sqlx::query(
+                "SELECT 1 FROM profile_members WHERE share_id = ? AND member_user_id = ?",
+            )
+            .bind(&sid)
+            .bind(id)
+            .fetch_optional(ctx.pool())
+            .await?;
             on_share = m.is_some();
         }
         if !on_share {
-            rate_limit::enforce(ctx.pool(), &format!("user:{}:invite", c.user_id), 60, 3600).await?;
+            rate_limit::enforce(ctx.pool(), &format!("user:{}:invite", c.user_id), 60, 3600)
+                .await?;
         }
         let Some(invitee_id) = invitee_id else {
             return Err(err(404, "not_found", "No shareable account for that email"));
@@ -370,7 +490,11 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         .fetch_one(ctx.pool())
         .await?;
         if db::int(&pending, 0) >= 50 {
-            return Err(err(429, "too_many_pending", "That person has too many invites waiting. Ask them to accept or decline some first."));
+            return Err(err(
+                429,
+                "too_many_pending",
+                "That person has too many invites waiting. Ask them to accept or decline some first.",
+            ));
         }
         // Upsert: re-inviting updates role + sealed_dek but never downgrades an
         // already-active member back to pending (status is untouched here).
@@ -387,7 +511,14 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         .bind(util::now())
         .execute(ctx.pool())
         .await?;
-        ctx.audit(Some(c.user_id), Some(&c.email), "share_invite", true, Some(&format!("share={sid} to={email} role={role}"))).await?;
+        ctx.audit(
+            Some(c.user_id),
+            Some(&c.email),
+            "share_invite",
+            true,
+            Some(&format!("share={sid} to={email} role={role}")),
+        )
+        .await?;
         return Ok(Reply::ok(json!({"ok": true, "member_user_id": invitee_id})));
     }
 
@@ -434,14 +565,20 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         }
         let me = share_role(ctx.pool(), &sid, c.user_id).await?;
         if me.is_none() && share_deleted(ctx.pool(), &sid).await? {
-            return Err(err(410, "share_deleted", "This shared profile was deleted by its owner."));
+            return Err(err(
+                410,
+                "share_deleted",
+                "This shared profile was deleted by its owner.",
+            ));
         }
         // An invite has to be accepted before its key is handed out (the app
         // accepts first; /shares/accept answers with the key itself).
         let Some(me) = me.filter(|m| m.status == "active") else {
             return Err(err(403, "forbidden", "not an active member of this share"));
         };
-        return Ok(Reply::ok(json!({"role": me.role, "status": me.status, "sealed_dek": me.sealed_dek})));
+        return Ok(Reply::ok(
+            json!({"role": me.role, "status": me.status, "sealed_dek": me.sealed_dek}),
+        ));
     }
 
     // -------- POST /shares/members — the member list for a share I belong to. ----
@@ -495,8 +632,17 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             .bind(c.user_id)
             .execute(ctx.pool())
             .await?;
-        ctx.audit(Some(c.user_id), Some(&c.email), "share_accept", true, Some(&format!("share={sid}"))).await?;
-        return Ok(Reply::ok(json!({"ok": true, "role": me.role, "sealed_dek": me.sealed_dek})));
+        ctx.audit(
+            Some(c.user_id),
+            Some(&c.email),
+            "share_accept",
+            true,
+            Some(&format!("share={sid}")),
+        )
+        .await?;
+        return Ok(Reply::ok(
+            json!({"ok": true, "role": me.role, "sealed_dek": me.sealed_dek}),
+        ));
     }
 
     // -------- POST /shares/sync — per-entity sync of a shared profile. ----------
@@ -525,14 +671,22 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         }
         let me = share_role(ctx.pool(), &sid, c.user_id).await?;
         if me.is_none() && share_deleted(ctx.pool(), &sid).await? {
-            return Err(err(410, "share_deleted", "This shared profile was deleted by its owner."));
+            return Err(err(
+                410,
+                "share_deleted",
+                "This shared profile was deleted by its owner.",
+            ));
         }
         let Some(me) = me.filter(|m| m.status == "active") else {
             return Err(err(403, "forbidden", "not an active member of this share"));
         };
         // Role ACL: viewers ('user') may pull (empty push) but never write.
         if me.role == "user" && php::count(records) > 0 {
-            return Err(err(403, "read_only", "your role can use this profile but not edit it"));
+            return Err(err(
+                403,
+                "read_only",
+                "your role can use this profile but not edit it",
+            ));
         }
 
         // A share's storage has caps like an account's: quota.share_bytes of blobs
@@ -544,7 +698,9 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
 
         // Delta sync: the share's revision counter, made before the transaction
         // and locked inside it for the whole exchange (src/sync_delta.rs).
-        let partition = Part::Share { share_id: sid.clone() };
+        let partition = Part::Share {
+            share_id: sid.clone(),
+        };
         sync_delta::ensure(ctx.pool(), &partition, php::count(records) > 0).await?;
         let mut tx = ctx.pool().begin().await?;
         let mut delta = sync_delta::open(&mut tx, partition, &body).await?;
@@ -554,16 +710,30 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         // A plain read: it is the transaction's first, so it sees every commit
         // made before the lock was granted.
         let again = share_role_conn(&mut tx, &sid, c.user_id).await?;
-        if again.as_ref().is_none_or(|a| a.status != "active" || (a.role == "user" && php::count(records) > 0)) {
+        if again
+            .as_ref()
+            .is_none_or(|a| a.status != "active" || (a.role == "user" && php::count(records) > 0))
+        {
             tx.rollback().await?;
             if again.is_none() && share_deleted(ctx.pool(), &sid).await? {
                 // The counter this request may have made for it before the
                 // transaction (sync_delta::ensure) goes too.
-                sqlx::query("DELETE FROM shared_revs WHERE share_id = ?").bind(&sid).execute(ctx.pool()).await?;
-                return Err(err(410, "share_deleted", "This shared profile was deleted by its owner."));
+                sqlx::query("DELETE FROM shared_revs WHERE share_id = ?")
+                    .bind(&sid)
+                    .execute(ctx.pool())
+                    .await?;
+                return Err(err(
+                    410,
+                    "share_deleted",
+                    "This shared profile was deleted by its owner.",
+                ));
             }
             if again.as_ref().is_some_and(|a| a.status == "active") {
-                return Err(err(403, "read_only", "your role can use this profile but not edit it"));
+                return Err(err(
+                    403,
+                    "read_only",
+                    "your role can use this profile but not edit it",
+                ));
             }
             return Err(err(403, "forbidden", "not an active member of this share"));
         }
@@ -592,7 +762,9 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             };
             let blob = match blob {
                 None => None,
-                Some(Value::String(s)) if s.len() <= 2 * 1024 * 1024 && HEX_RE.is_match(s) => Some(s.clone()),
+                Some(Value::String(s)) if s.len() <= 2 * 1024 * 1024 && HEX_RE.is_match(s) => {
+                    Some(s.clone())
+                }
                 Some(_) => continue,
             };
             let rev = delta.next_rev();
@@ -631,11 +803,20 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
                 Some(&c.email),
                 "share_sync",
                 false,
-                Some(&format!("share={sid} {}", if over_rows { "too_many_rows" } else { "quota_exceeded" })),
+                Some(&format!(
+                    "share={sid} {}",
+                    if over_rows {
+                        "too_many_rows"
+                    } else {
+                        "quota_exceeded"
+                    }
+                )),
             )
             .await?;
             let message = if over_rows {
-                format!("This shared profile is full ({share_max_rows} records). Remove some items, then sync again.")
+                format!(
+                    "This shared profile is full ({share_max_rows} records). Remove some items, then sync again."
+                )
             } else {
                 format!(
                     "This shared profile is full ({} MB). Remove some items, then sync again.",
@@ -650,7 +831,11 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         let rows: Vec<Rec> = if delta.is_delta() {
             delta.rows(&mut tx).await?
         } else {
-            let watermark = if php::field(&body, "since_rev").is_some() { String::new() } else { since };
+            let watermark = if php::field(&body, "since_rev").is_some() {
+                String::new()
+            } else {
+                since
+            };
             sqlx::query(
                 "SELECT uuid, entity_type, updated_at, deleted, `blob`
                FROM shared_records
@@ -667,8 +852,19 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         };
         let out: Vec<Value> = rows.iter().map(Rec::to_json).collect();
         tx.commit().await?;
-        let detail = format!("share={sid} push={accepted} pull={}{}", out.len(), if delta.is_delta() { " delta" } else { "" });
-        ctx.audit(Some(c.user_id), Some(&c.email), "share_sync", true, Some(&detail)).await?;
+        let detail = format!(
+            "share={sid} push={accepted} pull={}{}",
+            out.len(),
+            if delta.is_delta() { " delta" } else { "" }
+        );
+        ctx.audit(
+            Some(c.user_id),
+            Some(&c.email),
+            "share_sync",
+            true,
+            Some(&detail),
+        )
+        .await?;
         let mut answer = Map::new();
         answer.insert("records".into(), Value::Array(out));
         answer.extend(delta.meta());
@@ -681,8 +877,15 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         let sid = php::str_of(&body, "share_id");
         let target = php::int_cast(php::field(&body, "member_user_id"));
         let role = php::str_of(&body, "role");
-        if !SHARE_ID_RE.is_match(&sid) || target <= 0 || !["editor", "user"].contains(&role.as_str()) {
-            return Err(err(400, "invalid_input", "share_id, member_user_id, role (editor|user) required"));
+        if !SHARE_ID_RE.is_match(&sid)
+            || target <= 0
+            || !["editor", "user"].contains(&role.as_str())
+        {
+            return Err(err(
+                400,
+                "invalid_input",
+                "share_id, member_user_id, role (editor|user) required",
+            ));
         }
         let me = share_role(ctx.pool(), &sid, c.user_id).await?;
         if me.as_ref().is_none_or(|m| m.role != "owner") {
@@ -690,7 +893,9 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         }
         // The share's counter first: /shares/sync holds it for a whole exchange,
         // so one already running ends before this change, and the next sees it.
-        let partition = Part::Share { share_id: sid.clone() };
+        let partition = Part::Share {
+            share_id: sid.clone(),
+        };
         let mut tx = ctx.pool().begin().await?;
         sync_delta::lock_for_delete(&mut tx, &partition).await?;
         // `role != owner` guard means the owner's own role can never be demoted.
@@ -701,7 +906,14 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        ctx.audit(Some(c.user_id), Some(&c.email), "share_set_role", true, Some(&format!("share={sid} uid={target} role={role}"))).await?;
+        ctx.audit(
+            Some(c.user_id),
+            Some(&c.email),
+            "share_set_role",
+            true,
+            Some(&format!("share={sid} uid={target} role={role}")),
+        )
+        .await?;
         return Ok(Reply::ok(json!({"ok": true})));
     }
 
@@ -711,18 +923,28 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         let sid = php::str_of(&body, "share_id");
         let target = php::int_cast(php::field(&body, "member_user_id"));
         if !SHARE_ID_RE.is_match(&sid) || target <= 0 {
-            return Err(err(400, "invalid_input", "share_id, member_user_id required"));
+            return Err(err(
+                400,
+                "invalid_input",
+                "share_id, member_user_id required",
+            ));
         }
         let me = share_role(ctx.pool(), &sid, c.user_id).await?;
         if me.as_ref().is_none_or(|m| m.role != "owner") {
             return Err(err(403, "forbidden", "only the owner can revoke"));
         }
         if target == c.user_id {
-            return Err(err(400, "invalid_input", "the owner cannot revoke themselves"));
+            return Err(err(
+                400,
+                "invalid_input",
+                "the owner cannot revoke themselves",
+            ));
         }
         // The share's counter first, as in set-role: an exchange already running
         // ends before the member goes.
-        let partition = Part::Share { share_id: sid.clone() };
+        let partition = Part::Share {
+            share_id: sid.clone(),
+        };
         let mut tx = ctx.pool().begin().await?;
         sync_delta::lock_for_delete(&mut tx, &partition).await?;
         sqlx::query(r#"DELETE FROM profile_members WHERE share_id = ? AND member_user_id = ? AND role != "owner""#)
@@ -731,7 +953,14 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        ctx.audit(Some(c.user_id), Some(&c.email), "share_revoke", true, Some(&format!("share={sid} uid={target}"))).await?;
+        ctx.audit(
+            Some(c.user_id),
+            Some(&c.email),
+            "share_revoke",
+            true,
+            Some(&format!("share={sid} uid={target}")),
+        )
+        .await?;
         return Ok(Reply::ok(json!({"ok": true})));
     }
 
@@ -746,25 +975,48 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         if me.as_ref().is_none_or(|m| m.role != "owner") {
             return Err(err(403, "forbidden", "only the owner can delete a share"));
         }
-        let partition = Part::Share { share_id: sid.clone() };
+        let partition = Part::Share {
+            share_id: sid.clone(),
+        };
         let mut tx = ctx.pool().begin().await?;
         // The share's revision counter is locked first, as every exchange does
         // (src/sync_delta.rs), and dropped with the rest.
         sync_delta::lock_for_delete(&mut tx, &partition).await?;
-        sqlx::query("DELETE FROM profile_members WHERE share_id = ?").bind(&sid).execute(&mut *tx).await?;
-        sqlx::query("DELETE FROM shared_profiles WHERE share_id = ?").bind(&sid).execute(&mut *tx).await?;
-        sqlx::query("INSERT IGNORE INTO deleted_shares (share_id, deleted_at) VALUES (?, ?)").bind(&sid).bind(util::now()).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM profile_members WHERE share_id = ?")
+            .bind(&sid)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM shared_profiles WHERE share_id = ?")
+            .bind(&sid)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT IGNORE INTO deleted_shares (share_id, deleted_at) VALUES (?, ?)")
+            .bind(&sid)
+            .bind(util::now())
+            .execute(&mut *tx)
+            .await?;
         // The synced entities too. Only a missing shared_records table (no sync
         // ever ran) is let pass: any other error (a deadlock ends the whole
         // transaction) must not answer "deleted" for a share that is still there.
-        if let Err(e) = sqlx::query("DELETE FROM shared_records WHERE share_id = ?").bind(&sid).execute(&mut *tx).await {
+        if let Err(e) = sqlx::query("DELETE FROM shared_records WHERE share_id = ?")
+            .bind(&sid)
+            .execute(&mut *tx)
+            .await
+        {
             if db::sqlstate(&e).as_deref() != Some("42S02") {
                 return Err(e.into());
             }
         }
         sync_delta::forget(&mut tx, &partition).await?;
         tx.commit().await?;
-        ctx.audit(Some(c.user_id), Some(&c.email), "share_delete", true, Some(&format!("share={sid}"))).await?;
+        ctx.audit(
+            Some(c.user_id),
+            Some(&c.email),
+            "share_delete",
+            true,
+            Some(&format!("share={sid}")),
+        )
+        .await?;
         return Ok(Reply::ok(json!({"ok": true})));
     }
 
@@ -779,13 +1031,23 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             return Err(err(404, "not_found", "not a member"));
         };
         if me.role == "owner" {
-            return Err(err(400, "invalid_input", "the owner cannot leave; delete or transfer the share"));
+            return Err(err(
+                400,
+                "invalid_input",
+                "the owner cannot leave; delete or transfer the share",
+            ));
         }
         // The share's counter first, as in set-role.
-        let partition = Part::Share { share_id: sid.clone() };
+        let partition = Part::Share {
+            share_id: sid.clone(),
+        };
         let mut tx = ctx.pool().begin().await?;
         sync_delta::lock_for_delete(&mut tx, &partition).await?;
-        sqlx::query("DELETE FROM profile_members WHERE share_id = ? AND member_user_id = ?").bind(&sid).bind(c.user_id).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM profile_members WHERE share_id = ? AND member_user_id = ?")
+            .bind(&sid)
+            .bind(c.user_id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         return Ok(Reply::ok(json!({"ok": true})));
     }
@@ -797,13 +1059,23 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
 /// One try of /shares/create's transaction. `Ok(Err(..))` is an answer that
 /// ends the request (PHP's rollBack + sendError); `Err(..)` is a database
 /// error that reaches the retry loop (PHP's outer catch).
-async fn create_once(pool: &MySqlPool, uid: i64, sid: &str, name: &str, sdek: &str, max_shares: i64) -> Result<Result<(), ApiError>, sqlx::Error> {
+async fn create_once(
+    pool: &MySqlPool,
+    uid: i64,
+    sid: &str,
+    name: &str,
+    sdek: &str,
+    max_shares: i64,
+) -> Result<Result<(), ApiError>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     // One create at a time per account (the share cap below). Only the
     // account's row is locked, never a share row that may not exist yet: a lock
     // on a missing key is a gap lock, and two accounts holding one each
     // deadlock as soon as both insert.
-    let lock_me = sqlx::query("SELECT id FROM users WHERE id = ? FOR UPDATE").bind(uid).fetch_optional(&mut *tx).await?;
+    let lock_me = sqlx::query("SELECT id FROM users WHERE id = ? FOR UPDATE")
+        .bind(uid)
+        .fetch_optional(&mut *tx)
+        .await?;
     if lock_me.is_none() {
         // The account was deleted meanwhile.
         tx.rollback().await?;
@@ -813,19 +1085,34 @@ async fn create_once(pool: &MySqlPool, uid: i64, sid: &str, name: &str, sdek: &s
     // read of an id that isn't there would be a gap lock again.
     if share_deleted_conn(&mut tx, sid).await? {
         tx.rollback().await?;
-        return Ok(Err(err(410, "share_deleted", "This shared profile was deleted; share the profile again to get a new one.")));
+        return Ok(Err(err(
+            410,
+            "share_deleted",
+            "This shared profile was deleted; share the profile again to get a new one.",
+        )));
     }
-    let ex = sqlx::query("SELECT owner_user_id FROM shared_profiles WHERE share_id = ?").bind(sid).fetch_optional(&mut *tx).await?;
+    let ex = sqlx::query("SELECT owner_user_id FROM shared_profiles WHERE share_id = ?")
+        .bind(sid)
+        .fetch_optional(&mut *tx)
+        .await?;
     let mut owner = ex.as_ref().map(|r| db::int(r, 0));
     if owner.is_some() {
         // The share exists: its row is locked while ownership is decided. If
         // its owner deleted it meanwhile (the deletion held the row), it is
         // gone once the lock is ours.
-        let lk = sqlx::query("SELECT owner_user_id FROM shared_profiles WHERE share_id = ? FOR UPDATE").bind(sid).fetch_optional(&mut *tx).await?;
+        let lk =
+            sqlx::query("SELECT owner_user_id FROM shared_profiles WHERE share_id = ? FOR UPDATE")
+                .bind(sid)
+                .fetch_optional(&mut *tx)
+                .await?;
         owner = lk.as_ref().map(|r| db::int(r, 0));
         if owner.is_none() {
             tx.rollback().await?;
-            return Ok(Err(err(410, "share_deleted", "This shared profile was deleted; share the profile again to get a new one.")));
+            return Ok(Err(err(
+                410,
+                "share_deleted",
+                "This shared profile was deleted; share the profile again to get a new one.",
+            )));
         }
     }
     if owner.is_some_and(|o| o != uid) {
@@ -835,13 +1122,18 @@ async fn create_once(pool: &MySqlPool, uid: i64, sid: &str, name: &str, sdek: &s
     // Each share has its own storage, so the number one account can own is
     // capped too (far above real use: nobody owns more than one today).
     if owner.is_none() {
-        let owned = sqlx::query("SELECT COUNT(*) FROM shared_profiles WHERE owner_user_id = ?").bind(uid).fetch_one(&mut *tx).await?;
+        let owned = sqlx::query("SELECT COUNT(*) FROM shared_profiles WHERE owner_user_id = ?")
+            .bind(uid)
+            .fetch_one(&mut *tx)
+            .await?;
         if db::int(&owned, 0) >= max_shares {
             tx.rollback().await?;
             return Ok(Err(err(
                 507,
                 "quota_exceeded",
-                &format!("Shared profile limit reached ({max_shares} per account). Delete one you no longer use, then share again."),
+                &format!(
+                    "Shared profile limit reached ({max_shares} per account). Delete one you no longer use, then share again."
+                ),
             )));
         }
     }
@@ -864,7 +1156,12 @@ async fn create_once(pool: &MySqlPool, uid: i64, sid: &str, name: &str, sdek: &s
             return Ok(Err(err(409, "share_exists", "share_id already taken")));
         }
     } else {
-        sqlx::query("UPDATE shared_profiles SET name = ? WHERE share_id = ? AND owner_user_id = ?").bind(name).bind(sid).bind(uid).execute(&mut *tx).await?;
+        sqlx::query("UPDATE shared_profiles SET name = ? WHERE share_id = ? AND owner_user_id = ?")
+            .bind(name)
+            .bind(sid)
+            .bind(uid)
+            .execute(&mut *tx)
+            .await?;
     }
     sqlx::query(
         r#"INSERT INTO profile_members (share_id, member_user_id, role, sealed_dek, status, invited_by, created_at)

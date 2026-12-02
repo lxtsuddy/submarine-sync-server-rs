@@ -20,7 +20,10 @@ pub async fn run(args: &[String]) -> i32 {
     let config = match config::load(&config::env_snapshot()) {
         Ok(c) => c,
         Err(problems) => {
-            eprintln!("The settings need attention:\n  - {}", problems.join("\n  - "));
+            eprintln!(
+                "The settings need attention:\n  - {}",
+                problems.join("\n  - ")
+            );
             return 1;
         }
     };
@@ -41,7 +44,11 @@ pub async fn run(args: &[String]) -> i32 {
 
     match apply_schema(&pool).await {
         Ok((done, changed, tables)) => {
-            let updated = if changed.is_empty() { String::new() } else { format!("; updated: {}", changed.join(", ")) };
+            let updated = if changed.is_empty() {
+                String::new()
+            } else {
+                format!("; updated: {}", changed.join(", "))
+            };
             println!("Database ready: {done} statements run, {tables} tables{updated}.");
             0
         }
@@ -63,17 +70,24 @@ pub async fn apply_schema(pool: &MySqlPool) -> Result<(usize, Vec<String>, usize
         if stmt.is_empty() {
             continue;
         }
-        sqlx::raw_sql(sqlx::AssertSqlSafe(stmt.to_string())).execute(pool).await?;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(stmt.to_string()))
+            .execute(pool)
+            .await?;
         done += 1;
     }
 
     // Changes to tables an older version made. Each step looks first, so running
     // it again does nothing.
-    let name: String = sqlx::query_scalar("SELECT DATABASE()").fetch_one(pool).await?;
+    let name: String = sqlx::query_scalar("SELECT DATABASE()")
+        .fetch_one(pool)
+        .await?;
     let mut changed: Vec<String> = Vec::new();
 
     // 1. Invitation codes are a kind of their own.
-    let col_type = column(pool, &name, "verify_tokens", "purpose").await?.map(|c| c.0).unwrap_or_default();
+    let col_type = column(pool, &name, "verify_tokens", "purpose")
+        .await?
+        .map(|c| c.0)
+        .unwrap_or_default();
     if !col_type.contains("'invite'") {
         sqlx::raw_sql("ALTER TABLE verify_tokens MODIFY purpose ENUM('verify','invite','claim','reset','login') NOT NULL")
             .execute(pool)
@@ -83,7 +97,15 @@ pub async fn apply_schema(pool: &MySqlPool) -> Result<(usize, Vec<String>, usize
 
     // 2. Ids and stamps compare byte by byte ("Work" and "work" are two profiles,
     //    and updated_at sorts the way PHP's strcmp does).
-    for t in ["sync_records", "sync_revs", "user_keys", "profile_members", "shared_records", "shared_revs", "deleted_shares"] {
+    for t in [
+        "sync_records",
+        "sync_revs",
+        "user_keys",
+        "profile_members",
+        "shared_records",
+        "shared_revs",
+        "deleted_shares",
+    ] {
         let collation: Option<String> =
             sqlx::query_scalar("SELECT TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?")
                 .bind(&name)
@@ -92,18 +114,28 @@ pub async fn apply_schema(pool: &MySqlPool) -> Result<(usize, Vec<String>, usize
                 .await?
                 .flatten();
         if collation.unwrap_or_default() != "ascii_bin" {
-            sqlx::raw_sql(sqlx::AssertSqlSafe(format!("ALTER TABLE `{t}` CONVERT TO CHARACTER SET ascii COLLATE ascii_bin"))).execute(pool).await?;
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "ALTER TABLE `{t}` CONVERT TO CHARACTER SET ascii COLLATE ascii_bin"
+            )))
+            .execute(pool)
+            .await?;
             changed.push(t.to_string());
         }
     }
-    let coll = column(pool, &name, "sync_profiles", "profile").await?.and_then(|c| c.1).unwrap_or_default();
+    let coll = column(pool, &name, "sync_profiles", "profile")
+        .await?
+        .and_then(|c| c.1)
+        .unwrap_or_default();
     if coll != "ascii_bin" {
         sqlx::raw_sql("ALTER TABLE sync_profiles MODIFY profile VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL")
             .execute(pool)
             .await?;
         changed.push("sync_profiles.profile".to_string());
     }
-    let coll = column(pool, &name, "shared_profiles", "share_id").await?.and_then(|c| c.1).unwrap_or_default();
+    let coll = column(pool, &name, "shared_profiles", "share_id")
+        .await?
+        .and_then(|c| c.1)
+        .unwrap_or_default();
     if coll != "ascii_bin" {
         sqlx::raw_sql("ALTER TABLE shared_profiles MODIFY share_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL")
             .execute(pool)
@@ -122,7 +154,9 @@ pub async fn apply_schema(pool: &MySqlPool) -> Result<(usize, Vec<String>, usize
     .fetch_one(pool)
     .await?;
     if db::int(&idx, 0) == 0 {
-        sqlx::raw_sql("ALTER TABLE shared_records ADD INDEX idx_writer (last_writer)").execute(pool).await?;
+        sqlx::raw_sql("ALTER TABLE shared_records ADD INDEX idx_writer (last_writer)")
+            .execute(pool)
+            .await?;
         changed.push("shared_records.idx_writer".to_string());
     }
 
@@ -131,7 +165,12 @@ pub async fn apply_schema(pool: &MySqlPool) -> Result<(usize, Vec<String>, usize
 }
 
 /// (COLUMN_TYPE, COLLATION_NAME) of a column, or None when there is no such column.
-async fn column(pool: &MySqlPool, schema: &str, table: &str, col: &str) -> Result<Option<(String, Option<String>)>, sqlx::Error> {
+async fn column(
+    pool: &MySqlPool,
+    schema: &str,
+    table: &str,
+    col: &str,
+) -> Result<Option<(String, Option<String>)>, sqlx::Error> {
     let row = sqlx::query(
         "SELECT COLUMN_TYPE, COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?",
     )

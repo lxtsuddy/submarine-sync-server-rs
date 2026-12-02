@@ -55,7 +55,16 @@ impl Ctx {
     }
 
     pub async fn read_json(&mut self, max: usize) -> Result<Value, ApiError> {
-        crate::http::body::read_json(self.body.get_mut().unwrap_or_else(|e| e.into_inner()).take(), &self.headers, max, self.compression).await
+        crate::http::body::read_json(
+            self.body
+                .get_mut()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(),
+            &self.headers,
+            max,
+            self.compression,
+        )
+        .await
     }
 
     pub fn enable_compression(&mut self) {
@@ -66,24 +75,56 @@ impl Ctx {
         util::hold_until(self.start, floor_ms).await;
     }
 
-    pub async fn audit(&self, user_id: Option<i64>, email: Option<&str>, event: &str, success: bool, detail: Option<&str>) -> Result<(), sqlx::Error> {
-        audit::log(self.pool(), audit::Mode::Web, user_id, email, &self.ip, event, success, detail).await
+    pub async fn audit(
+        &self,
+        user_id: Option<i64>,
+        email: Option<&str>,
+        event: &str,
+        success: bool,
+        detail: Option<&str>,
+    ) -> Result<(), sqlx::Error> {
+        audit::log(
+            self.pool(),
+            audit::Mode::Web,
+            user_id,
+            email,
+            &self.ip,
+            event,
+            success,
+            detail,
+        )
+        .await
     }
 }
 
 fn joined(headers: &HeaderMap, name: &str) -> Option<String> {
-    let lines: Vec<String> = headers.get_all(name).iter().map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned()).collect();
-    if lines.is_empty() { None } else { Some(lines.join(", ")) }
+    let lines: Vec<String> = headers
+        .get_all(name)
+        .iter()
+        .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
+        .collect();
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join(", "))
+    }
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new().fallback(handle).with_state(state)
 }
 
-async fn handle(State(state): State<Arc<AppState>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Response {
+async fn handle(
+    State(state): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
     let start = tokio::time::Instant::now();
     let remote = match addr.ip() {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(v6)),
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
         ip => ip,
     }
     .to_string();
@@ -91,7 +132,14 @@ async fn handle(State(state): State<Arc<AppState>>, ConnectInfo(addr): ConnectIn
     let cfg = state.config.clone();
     let mut resolver = util::Resolver::default();
     let header_value = joined(&parts.headers, &cfg.security.client_ip_header);
-    let ip = util::client_ip(&remote, header_value.as_deref(), &cfg.security.trusted_proxies, &cfg.security.client_ip_header, &mut resolver).await;
+    let ip = util::client_ip(
+        &remote,
+        header_value.as_deref(),
+        &cfg.security.trusted_proxies,
+        &cfg.security.client_ip_header,
+        &mut resolver,
+    )
+    .await;
     let rl_ip = util::rate_key_ip(&ip);
     let mut ctx = Ctx {
         state: state.clone(),
@@ -125,14 +173,28 @@ async fn handle(State(state): State<Arc<AppState>>, ConnectInfo(addr): ConnectIn
 async fn run(ctx: &mut Ctx, raw_path: &str) -> ApiResult {
     // Every address gets a request budget, whatever the endpoint (api.php:164-177).
     let (global_max, global_window) = ctx.cfg().limits.rate_ip_global;
-    let count = rate_limit::hit(ctx.pool(), &format!("global:ip:{}", ctx.rl_ip), global_window).await?;
+    let count = rate_limit::hit(
+        ctx.pool(),
+        &format!("global:ip:{}", ctx.rl_ip),
+        global_window,
+    )
+    .await?;
     if count > global_max {
         // Logged once per address and window, not once per refused request.
         if count == global_max + 1 {
-            ctx.audit(None, None, "rate_limited", false, Some("global")).await?;
+            ctx.audit(None, None, "rate_limited", false, Some("global"))
+                .await?;
         }
-        let ApiError::Reply(r) = err(429, "rate_limited", "Slow down (too many requests from this address)") else { unreachable!() };
-        return Err(ApiError::Reply(r.header("retry-after", global_window.to_string())));
+        let ApiError::Reply(r) = err(
+            429,
+            "rate_limited",
+            "Slow down (too many requests from this address)",
+        ) else {
+            unreachable!()
+        };
+        return Err(ApiError::Reply(
+            r.header("retry-after", global_window.to_string()),
+        ));
     }
 
     // Routing (api.php:179-195).
@@ -157,7 +219,8 @@ pub fn strip_base(path: &str, base: &str) -> Option<String> {
     } else if path == base {
         Some("/".to_string())
     } else {
-        path.strip_prefix(&format!("{base}/")).map(|rest| format!("/{rest}"))
+        path.strip_prefix(&format!("{base}/"))
+            .map(|rest| format!("/{rest}"))
     }
 }
 
@@ -167,12 +230,18 @@ pub fn strip_api(path: &str) -> String {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => rest,
         _ => path,
     };
-    if rest.is_empty() { "/".to_string() } else { rest.to_string() }
+    if rest.is_empty() {
+        "/".to_string()
+    } else {
+        rest.to_string()
+    }
 }
 
 /// The catch block of api.php:794-808.
 fn db_error_reply(e: &sqlx::Error) -> Reply {
-    let failure = |status: u16, code: &str, message: &str| Reply::json(status, json!({"error": code, "message": message}));
+    let failure = |status: u16, code: &str, message: &str| {
+        Reply::json(status, json!({"error": code, "message": message}))
+    };
     if matches!(db::error_number(e), Some(1020 | 1205 | 1213)) {
         eprintln!("[submarine] busy: {e}");
         failure(503, "busy", "The server was busy; try again.").header("retry-after", "1")
@@ -192,7 +261,10 @@ mod tests {
     fn base_path_and_api_prefix() {
         assert_eq!(strip_base("/health", ""), Some("/health".into()));
         assert_eq!(strip_base("/submarine", "/submarine"), Some("/".into()));
-        assert_eq!(strip_base("/submarine/health", "/submarine"), Some("/health".into()));
+        assert_eq!(
+            strip_base("/submarine/health", "/submarine"),
+            Some("/health".into())
+        );
         assert_eq!(strip_base("/submarineX/health", "/submarine"), None);
         assert_eq!(strip_base("/health", "/submarine"), None);
         assert_eq!(strip_api("/api/health"), "/health");

@@ -19,7 +19,10 @@ async fn pass() -> i32 {
     let config = match config::load(&config::env_snapshot()) {
         Ok(c) => c,
         Err(problems) => {
-            eprintln!("[cron] The settings need attention:\n  - {}", problems.join("\n  - "));
+            eprintln!(
+                "[cron] The settings need attention:\n  - {}",
+                problems.join("\n  - ")
+            );
             return 1;
         }
     };
@@ -37,7 +40,10 @@ async fn pass() -> i32 {
 
 async fn locked_pass(pool: &MySqlPool, config: &config::Config) -> i32 {
     // One pass at a time, also across containers or hosts.
-    match sqlx::query("SELECT GET_LOCK('submarine_cron', 0)").fetch_one(pool).await {
+    match sqlx::query("SELECT GET_LOCK('submarine_cron', 0)")
+        .fetch_one(pool)
+        .await
+    {
         Ok(row) if db::int(&row, 0) == 1 => {}
         Ok(_) => {
             println!("[cron] another pass is running; skipped");
@@ -49,10 +55,16 @@ async fn locked_pass(pool: &MySqlPool, config: &config::Config) -> i32 {
         }
     }
     let result = clean_up(pool, config).await;
-    let _ = sqlx::query("SELECT RELEASE_LOCK('submarine_cron')").execute(pool).await;
+    let _ = sqlx::query("SELECT RELEASE_LOCK('submarine_cron')")
+        .execute(pool)
+        .await;
     match result {
         Ok(report) => {
-            println!("[cron {} UTC] {}", chrono::Utc::now().format("%Y-%m-%d %H:%M"), report.join(", "));
+            println!(
+                "[cron {} UTC] {}",
+                chrono::Utc::now().format("%Y-%m-%d %H:%M"),
+                report.join(", ")
+            );
             0
         }
         Err(e) => {
@@ -62,7 +74,13 @@ async fn locked_pass(pool: &MySqlPool, config: &config::Config) -> i32 {
     }
 }
 
-async fn run_one(pool: &MySqlPool, report: &mut Vec<String>, label: &str, sql: &'static str, args: &[i64]) -> Result<(), sqlx::Error> {
+async fn run_one(
+    pool: &MySqlPool,
+    report: &mut Vec<String>,
+    label: &str,
+    sql: &'static str,
+    args: &[i64],
+) -> Result<(), sqlx::Error> {
     let mut st = sqlx::query(sql);
     for a in args {
         st = st.bind(*a);
@@ -76,8 +94,22 @@ async fn clean_up(pool: &MySqlPool, config: &config::Config) -> Result<Vec<Strin
     let now = util::now();
     let l = &config.limits;
     let mut report: Vec<String> = Vec::new();
-    run_one(pool, &mut report, "expired sign-ins", "DELETE FROM auth_tokens WHERE expires_at < ?", &[now]).await?;
-    run_one(pool, &mut report, "expired codes", "DELETE FROM verify_tokens WHERE expires_at < ?", &[now]).await?;
+    run_one(
+        pool,
+        &mut report,
+        "expired sign-ins",
+        "DELETE FROM auth_tokens WHERE expires_at < ?",
+        &[now],
+    )
+    .await?;
+    run_one(
+        pool,
+        &mut report,
+        "expired codes",
+        "DELETE FROM verify_tokens WHERE expires_at < ?",
+        &[now],
+    )
+    .await?;
     run_one(
         pool,
         &mut report,
@@ -96,9 +128,22 @@ async fn clean_up(pool: &MySqlPool, config: &config::Config) -> Result<Vec<Strin
         &[now - l.pending_user_max_age],
     )
     .await?;
-    run_one(pool, &mut report, "old rate-limit counters", "DELETE FROM rate_limits WHERE window_start < ?", &[now - l.rate_limit_retain_seconds])
-        .await?;
-    run_one(pool, &mut report, "old event log rows", "DELETE FROM auth_events WHERE created_at < ?", &[now - l.audit_retain_seconds]).await?;
+    run_one(
+        pool,
+        &mut report,
+        "old rate-limit counters",
+        "DELETE FROM rate_limits WHERE window_start < ?",
+        &[now - l.rate_limit_retain_seconds],
+    )
+    .await?;
+    run_one(
+        pool,
+        &mut report,
+        "old event log rows",
+        "DELETE FROM auth_events WHERE created_at < ?",
+        &[now - l.audit_retain_seconds],
+    )
+    .await?;
     // Failures that belong to no account (unknown tokens, codes, emails):
     // anyone can make those, so they are kept a shorter time.
     // In batches of 5000, each its own statement, so a large backlog
@@ -116,7 +161,14 @@ async fn clean_up(pool: &MySqlPool, config: &config::Config) -> Result<Vec<Strin
         }
     }
     report.push(format!("old failures of no account: {gone}"));
-    run_one(pool, &mut report, "old admin sessions", "DELETE FROM admin_sessions WHERE seen_at < ?", &[now - 86400]).await?;
+    run_one(
+        pool,
+        &mut report,
+        "old admin sessions",
+        "DELETE FROM admin_sessions WHERE seen_at < ?",
+        &[now - 86400],
+    )
+    .await?;
     // Rows that outlived their share: a deleted share's id can never be
     // used again, so a record, counter or membership that still names one
     // (a push or an invitation that crossed the deletion) is of no use to
@@ -125,7 +177,10 @@ async fn clean_up(pool: &MySqlPool, config: &config::Config) -> Result<Vec<Strin
     let mut left: u64 = 0;
     for t in ["shared_records", "shared_revs", "profile_members"] {
         let sql = format!("DELETE t FROM `{t}` t JOIN deleted_shares d ON d.share_id = t.share_id");
-        left += sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await?.rows_affected();
+        left += sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(pool)
+            .await?
+            .rows_affected();
     }
     report.push(format!("rows of deleted shares: {left}"));
     Ok(report)

@@ -48,24 +48,36 @@ impl Part {
 
     fn sql_max(&self) -> &'static str {
         match self {
-            Part::User { .. } => "SELECT COUNT(*), COALESCE(MAX(rev), 0) FROM sync_records WHERE user_id = ? AND profile = ?",
-            Part::Share { .. } => "SELECT COUNT(*), COALESCE(MAX(rev), 0) FROM shared_records WHERE share_id = ?",
+            Part::User { .. } => {
+                "SELECT COUNT(*), COALESCE(MAX(rev), 0) FROM sync_records WHERE user_id = ? AND profile = ?"
+            }
+            Part::Share { .. } => {
+                "SELECT COUNT(*), COALESCE(MAX(rev), 0) FROM shared_records WHERE share_id = ?"
+            }
         }
     }
 
     fn sql_insert(&self) -> &'static str {
         match self {
-            Part::User { .. } => "INSERT IGNORE INTO sync_revs (user_id, profile, rev, epoch)
-             VALUES (?, ?, ?, ?)",
-            Part::Share { .. } => "INSERT IGNORE INTO shared_revs (share_id, rev, epoch)
-             VALUES (?, ?, ?)",
+            Part::User { .. } => {
+                "INSERT IGNORE INTO sync_revs (user_id, profile, rev, epoch)
+             VALUES (?, ?, ?, ?)"
+            }
+            Part::Share { .. } => {
+                "INSERT IGNORE INTO shared_revs (share_id, rev, epoch)
+             VALUES (?, ?, ?)"
+            }
         }
     }
 
     fn sql_open(&self) -> &'static str {
         match self {
-            Part::User { .. } => "SELECT rev, epoch FROM sync_revs WHERE user_id = ? AND profile = ? FOR UPDATE",
-            Part::Share { .. } => "SELECT rev, epoch FROM shared_revs WHERE share_id = ? FOR UPDATE",
+            Part::User { .. } => {
+                "SELECT rev, epoch FROM sync_revs WHERE user_id = ? AND profile = ? FOR UPDATE"
+            }
+            Part::Share { .. } => {
+                "SELECT rev, epoch FROM shared_revs WHERE share_id = ? FOR UPDATE"
+            }
         }
     }
 
@@ -78,21 +90,31 @@ impl Part {
 
     fn sql_since(&self) -> &'static str {
         match self {
-            Part::User { .. } => "SELECT uuid, entity_type, updated_at, deleted, `blob` FROM sync_records WHERE user_id = ? AND profile = ? AND rev > ? ORDER BY rev",
-            Part::Share { .. } => "SELECT uuid, entity_type, updated_at, deleted, `blob` FROM shared_records WHERE share_id = ? AND rev > ? ORDER BY rev",
+            Part::User { .. } => {
+                "SELECT uuid, entity_type, updated_at, deleted, `blob` FROM sync_records WHERE user_id = ? AND profile = ? AND rev > ? ORDER BY rev"
+            }
+            Part::Share { .. } => {
+                "SELECT uuid, entity_type, updated_at, deleted, `blob` FROM shared_records WHERE share_id = ? AND rev > ? ORDER BY rev"
+            }
         }
     }
 
     fn sql_one(&self) -> &'static str {
         match self {
-            Part::User { .. } => "SELECT uuid, entity_type, updated_at, deleted, `blob` FROM sync_records WHERE user_id = ? AND profile = ? AND uuid = ?",
-            Part::Share { .. } => "SELECT uuid, entity_type, updated_at, deleted, `blob` FROM shared_records WHERE share_id = ? AND uuid = ?",
+            Part::User { .. } => {
+                "SELECT uuid, entity_type, updated_at, deleted, `blob` FROM sync_records WHERE user_id = ? AND profile = ? AND uuid = ?"
+            }
+            Part::Share { .. } => {
+                "SELECT uuid, entity_type, updated_at, deleted, `blob` FROM shared_records WHERE share_id = ? AND uuid = ?"
+            }
         }
     }
 
     fn sql_lock_for_delete(&self) -> &'static str {
         match self {
-            Part::User { .. } => "SELECT rev FROM sync_revs WHERE user_id = ? AND profile = ? FOR UPDATE",
+            Part::User { .. } => {
+                "SELECT rev FROM sync_revs WHERE user_id = ? AND profile = ? FOR UPDATE"
+            }
             Part::Share { .. } => "SELECT rev FROM shared_revs WHERE share_id = ? FOR UPDATE",
         }
     }
@@ -151,16 +173,26 @@ impl Rec {
 /// the record rows it reads, and deadlock with an exchange that holds the
 /// counter and is writing them.
 pub async fn ensure(pool: &MySqlPool, part: &Part, writing: bool) -> Result<(), sqlx::Error> {
-    let have = part.bind(sqlx::query(part.sql_have())).fetch_optional(pool).await?;
+    let have = part
+        .bind(sqlx::query(part.sql_have()))
+        .fetch_optional(pool)
+        .await?;
     if have.is_some() {
         return Ok(());
     }
-    let max = part.bind(sqlx::query(part.sql_max())).fetch_one(pool).await?;
+    let max = part
+        .bind(sqlx::query(part.sql_max()))
+        .fetch_one(pool)
+        .await?;
     let (rows, top) = (db::int(&max, 0), db::int(&max, 1));
     if !writing && rows == 0 {
         return Ok(()); // a pull of nothing: no counter for it
     }
-    part.bind(sqlx::query(part.sql_insert())).bind(top).bind(util::random_token(8)).execute(pool).await?;
+    part.bind(sqlx::query(part.sql_insert()))
+        .bind(top)
+        .bind(util::random_token(8))
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
@@ -179,7 +211,11 @@ pub struct Delta {
 }
 
 /// Inside the transaction: lock the counter and read the client's cursor.
-pub async fn open(tx: &mut MySqlConnection, part: Part, body: &Value) -> Result<Delta, sqlx::Error> {
+pub async fn open(
+    tx: &mut MySqlConnection,
+    part: Part,
+    body: &Value,
+) -> Result<Delta, sqlx::Error> {
     let since = php::field(body, "since_rev");
     let since_rev = match since {
         Some(v) if php::is_int(v) => v.as_i64().filter(|n| *n >= 0),
@@ -200,7 +236,11 @@ pub async fn open(tx: &mut MySqlConnection, part: Part, body: &Value) -> Result<
         epoch: String::new(),
         exists: false,
     };
-    let row = d.part.bind(sqlx::query(d.part.sql_open())).fetch_optional(&mut *tx).await?;
+    let row = d
+        .part
+        .bind(sqlx::query(d.part.sql_open()))
+        .fetch_optional(&mut *tx)
+        .await?;
     if let Some(row) = row {
         d.exists = true;
         d.start = db::int(&row, "rev");
@@ -222,7 +262,8 @@ impl Delta {
     /// changes (writes run one by one under the lock).
     pub fn noted(&mut self, uuid: &str, updated_at: &str, affected: u64) {
         if affected > 0 {
-            self.written.insert(uuid.to_string(), updated_at.to_string());
+            self.written
+                .insert(uuid.to_string(), updated_at.to_string());
             self.kept.shift_remove(uuid);
         } else {
             self.rev -= 1;
@@ -233,7 +274,10 @@ impl Delta {
     /// Store the counter, before the commit.
     pub async fn finish(&self, tx: &mut MySqlConnection) -> Result<(), sqlx::Error> {
         if self.exists && self.rev != self.start {
-            self.part.bind(sqlx::query(self.part.sql_finish()).bind(self.rev)).execute(&mut *tx).await?;
+            self.part
+                .bind(sqlx::query(self.part.sql_finish()).bind(self.rev))
+                .execute(&mut *tx)
+                .await?;
         }
         Ok(())
     }
@@ -245,14 +289,22 @@ impl Delta {
 
     /// ...and can have them: same epoch, a revision the counter has reached.
     pub fn is_delta(&self) -> bool {
-        self.asked() && self.exists && hash_equals(&self.epoch, &self.since_epoch) && self.since_rev.is_some_and(|s| s <= self.start)
+        self.asked()
+            && self.exists
+            && hash_equals(&self.epoch, &self.since_epoch)
+            && self.since_rev.is_some_and(|s| s <= self.start)
     }
 
     /// The rows for a delta answer: changed since the client's revision, minus
     /// what this exchange wrote from it, plus the server's copy of what it sent
     /// stale. Only when is_delta().
     pub async fn rows(&self, tx: &mut MySqlConnection) -> Result<Vec<Rec>, sqlx::Error> {
-        let since: Vec<MySqlRow> = self.part.bind(sqlx::query(self.part.sql_since())).bind(self.since_rev).fetch_all(&mut *tx).await?;
+        let since: Vec<MySqlRow> = self
+            .part
+            .bind(sqlx::query(self.part.sql_since()))
+            .bind(self.since_rev)
+            .fetch_all(&mut *tx)
+            .await?;
         let mut out: IndexMap<String, Rec> = IndexMap::new();
         for r in &since {
             let rec = Rec::from_row(r);
@@ -266,7 +318,12 @@ impl Delta {
                 if out.contains_key(uuid) {
                     continue;
                 }
-                let r = self.part.bind(sqlx::query(self.part.sql_one())).bind(uuid.clone()).fetch_optional(&mut *tx).await?;
+                let r = self
+                    .part
+                    .bind(sqlx::query(self.part.sql_one()))
+                    .bind(uuid.clone())
+                    .fetch_optional(&mut *tx)
+                    .await?;
                 if let Some(r) = r {
                     let rec = Rec::from_row(&r);
                     if rec.updated_at > *sent {
@@ -294,7 +351,11 @@ impl Delta {
 
 /// PHP hash_equals on two strings.
 fn hash_equals(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
 }
 
 /// Deleting a partition: inside its transaction, first lock the counter
@@ -303,11 +364,21 @@ fn hash_equals(a: &str, b: &str) -> bool {
 /// client starts over. No counter table yet (a database that never ran a
 /// delta exchange): nothing to do.
 pub async fn lock_for_delete(tx: &mut MySqlConnection, part: &Part) -> Result<(), sqlx::Error> {
-    tolerate_missing(part.bind(sqlx::query(part.sql_lock_for_delete())).execute(&mut *tx).await.map(|_| ()))
+    tolerate_missing(
+        part.bind(sqlx::query(part.sql_lock_for_delete()))
+            .execute(&mut *tx)
+            .await
+            .map(|_| ()),
+    )
 }
 
 pub async fn forget(tx: &mut MySqlConnection, part: &Part) -> Result<(), sqlx::Error> {
-    tolerate_missing(part.bind(sqlx::query(part.sql_forget())).execute(&mut *tx).await.map(|_| ()))
+    tolerate_missing(
+        part.bind(sqlx::query(part.sql_forget()))
+            .execute(&mut *tx)
+            .await
+            .map(|_| ()),
+    )
 }
 
 fn tolerate_missing(r: Result<(), sqlx::Error>) -> Result<(), sqlx::Error> {

@@ -26,7 +26,9 @@ pub async fn dispatch(ctx: &mut Ctx) -> ApiResult {
         (Method::GET, "/sync/profiles") => sync::profiles(ctx).await,
         (Method::POST, "/sync/delete") => sync::delete(ctx).await,
         (Method::POST, "/sync") => sync::sync(ctx).await,
-        (_, p) if p.starts_with("/keys/") || p.starts_with("/shares/") => sharing::handle(ctx).await,
+        (_, p) if p.starts_with("/keys/") || p.starts_with("/shares/") => {
+            sharing::handle(ctx).await
+        }
         _ => Err(err(404, "no_route", "Not found")),
     }
 }

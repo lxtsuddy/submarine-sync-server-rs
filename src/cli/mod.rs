@@ -19,7 +19,10 @@ pub fn main(args: Vec<String>) -> i32 {
         print!("{USAGE}");
         return 2;
     };
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
     match cmd.as_str() {
         "help" | "--help" | "-h" => {
             print!("{USAGE}");

@@ -17,15 +17,20 @@ pub const DUMMY_HASH: &str = "$2y$12$Ul8mg3GWqYwspSW2GscX4OqUNnC0XF6oNjrnmvy8y.l
 
 pub async fn password_hash(password: &str) -> String {
     let pw = password.to_string();
-    tokio::task::spawn_blocking(move || bcrypt::hash_with_result(pw, BCRYPT_COST).map(|h| h.format_for_version(bcrypt::Version::TwoY)))
-        .await
-        .expect("the bcrypt task did not panic")
-        .expect("bcrypt takes any password it is given")
+    tokio::task::spawn_blocking(move || {
+        bcrypt::hash_with_result(pw, BCRYPT_COST)
+            .map(|h| h.format_for_version(bcrypt::Version::TwoY))
+    })
+    .await
+    .expect("the bcrypt task did not panic")
+    .expect("bcrypt takes any password it is given")
 }
 
 pub async fn password_verify(password: &str, hash: &str) -> bool {
     let (pw, hash) = (password.to_string(), hash.to_string());
-    tokio::task::spawn_blocking(move || bcrypt::verify(pw, &hash).unwrap_or(false)).await.unwrap_or(false)
+    tokio::task::spawn_blocking(move || bcrypt::verify(pw, &hash).unwrap_or(false))
+        .await
+        .unwrap_or(false)
 }
 
 /// `password_needs_rehash($hash, PASSWORD_DEFAULT)`: not `$2y$` at cost 12.
@@ -42,9 +47,17 @@ pub struct Caller {
 /// The header's value as PHP's `$_SERVER` holds it (several lines joined with ", "), or `""`
 /// when absent or `empty()` (so `""` and `"0"`).
 fn read_header(headers: &HeaderMap, name: &str) -> String {
-    let lines: Vec<String> = headers.get_all(name).iter().map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned()).collect();
+    let lines: Vec<String> = headers
+        .get_all(name)
+        .iter()
+        .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
+        .collect();
     let v = lines.join(", ");
-    if v.is_empty() || v == "0" { String::new() } else { v }
+    if v.is_empty() || v == "0" {
+        String::new()
+    } else {
+        v
+    }
 }
 
 /// Auth::readAuthToken: `X-Auth-Token` first, then `Authorization: Bearer`; `""` when neither.
@@ -67,7 +80,8 @@ pub async fn require_auth(ctx: &Ctx) -> Result<Caller, ApiError> {
         return Err(err(401, "invalid_token", "Missing auth token"));
     }
     if token.len() < 32 || token.len() > 128 {
-        ctx.audit(None, None, "invalid_token", false, Some("malformed")).await?;
+        ctx.audit(None, None, "invalid_token", false, Some("malformed"))
+            .await?;
         return Err(err(401, "invalid_token", "Malformed token"));
     }
 
@@ -83,33 +97,67 @@ pub async fn require_auth(ctx: &Ctx) -> Result<Caller, ApiError> {
     .fetch_optional(ctx.pool())
     .await?;
     let Some(row) = row else {
-        ctx.audit(None, None, "invalid_token", false, Some("unknown")).await?;
+        ctx.audit(None, None, "invalid_token", false, Some("unknown"))
+            .await?;
         return Err(err(401, "invalid_token", "Unknown token"));
     };
     let user_id = db::int(&row, "user_id");
     let email = db::string(&row, "email");
     if db::int(&row, "expires_at") < util::now() {
-        ctx.audit(Some(user_id), Some(&email), "invalid_token", false, Some("expired")).await?;
-        return Err(err(401, "invalid_token", "Token expired \u{2014} sign in again"));
+        ctx.audit(
+            Some(user_id),
+            Some(&email),
+            "invalid_token",
+            false,
+            Some("expired"),
+        )
+        .await?;
+        return Err(err(
+            401,
+            "invalid_token",
+            "Token expired \u{2014} sign in again",
+        ));
     }
     if db::string(&row, "status") == "banned" {
-        ctx.audit(Some(user_id), Some(&email), "invalid_token", false, Some("banned")).await?;
+        ctx.audit(
+            Some(user_id),
+            Some(&email),
+            "invalid_token",
+            false,
+            Some("banned"),
+        )
+        .await?;
         return Err(err(403, "account_banned", "Account suspended"));
     }
 
     // Touch last_used_at.
-    sqlx::query("UPDATE auth_tokens SET last_used_at = ? WHERE token_hash = ?").bind(util::now()).bind(&token_hash).execute(ctx.pool()).await?;
+    sqlx::query("UPDATE auth_tokens SET last_used_at = ? WHERE token_hash = ?")
+        .bind(util::now())
+        .bind(&token_hash)
+        .execute(ctx.pool())
+        .await?;
 
-    Ok(Caller { user_id, email, token_hash })
+    Ok(Caller {
+        user_id,
+        email,
+        token_hash,
+    })
 }
 
 /// Auth::recordFailedLogin (Auth.php:115-145): true when the account is now locked.
-pub async fn record_failed_login(pool: &MySqlPool, cfg: &Config, user_id: i64) -> Result<bool, sqlx::Error> {
+pub async fn record_failed_login(
+    pool: &MySqlPool,
+    cfg: &Config,
+    user_id: i64,
+) -> Result<bool, sqlx::Error> {
     let threshold = cfg.limits.login_fail_threshold;
     let lock_secs = cfg.limits.lock_duration_seconds;
 
     let mut tx = pool.begin().await?;
-    let row = sqlx::query("SELECT failed_login_count FROM users WHERE id = ? FOR UPDATE").bind(user_id).fetch_optional(&mut *tx).await?;
+    let row = sqlx::query("SELECT failed_login_count FROM users WHERE id = ? FOR UPDATE")
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
     let Some(row) = row else {
         tx.rollback().await?;
         return Ok(false);
@@ -133,12 +181,25 @@ pub async fn record_failed_login(pool: &MySqlPool, cfg: &Config, user_id: i64) -
 }
 
 /// Auth::confirmPassword (Auth.php:158-174).
-pub async fn confirm_password(pool: &MySqlPool, cfg: &Config, user_id: i64, given: &str) -> Result<bool, sqlx::Error> {
-    let row = sqlx::query("SELECT password_hash, locked_until FROM users WHERE id = ?").bind(user_id).fetch_optional(pool).await?;
-    let stored = row.as_ref().and_then(|r| db::opt_string(r, "password_hash")).filter(|h| !h.is_empty());
+pub async fn confirm_password(
+    pool: &MySqlPool,
+    cfg: &Config,
+    user_id: i64,
+    given: &str,
+) -> Result<bool, sqlx::Error> {
+    let row = sqlx::query("SELECT password_hash, locked_until FROM users WHERE id = ?")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?;
+    let stored = row
+        .as_ref()
+        .and_then(|r| db::opt_string(r, "password_hash"))
+        .filter(|h| !h.is_empty());
     let real = stored.is_some();
     let hash = stored.unwrap_or_else(|| DUMMY_HASH.to_string());
-    let locked = row.as_ref().is_some_and(|r| db::opt_int(r, "locked_until").is_some_and(|t| t > util::now()));
+    let locked = row
+        .as_ref()
+        .is_some_and(|r| db::opt_int(r, "locked_until").is_some_and(|t| t > util::now()));
     let usable = !given.is_empty() && given.len() <= 1024 && !given.contains('\0');
     let good = usable && password_verify(given, &hash).await && real && !locked;
     if !good && row.is_some() && !locked && !given.is_empty() {
@@ -148,7 +209,11 @@ pub async fn confirm_password(pool: &MySqlPool, cfg: &Config, user_id: i64, give
 }
 
 /// Auth::clearFailedLogins (Auth.php:254-261).
-pub async fn clear_failed_logins(pool: &MySqlPool, user_id: i64, ip: &str) -> Result<(), sqlx::Error> {
+pub async fn clear_failed_logins(
+    pool: &MySqlPool,
+    user_id: i64,
+    ip: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE users SET failed_login_count = 0, locked_until = NULL,
                               last_login_at = ?, last_login_ip = ?
@@ -174,7 +239,9 @@ mod tests {
         assert!(password_verify("correct horse 1", &h).await);
         assert!(!password_verify("wrong", &h).await);
         assert!(!needs_rehash(&h));
-        assert!(needs_rehash("$2y$10$ayFmJjNLWeoP6V0OuGZ.aODZVRCTu08j07Y4smSZH.QN7R2WE1LCe"));
+        assert!(needs_rehash(
+            "$2y$10$ayFmJjNLWeoP6V0OuGZ.aODZVRCTu08j07Y4smSZH.QN7R2WE1LCe"
+        ));
     }
 
     #[tokio::test]
@@ -206,6 +273,10 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert("x-auth-token", HeaderValue::from_static("0"));
         h.insert("authorization", HeaderValue::from_static("Bearer ddd"));
-        assert_eq!(read_auth_token(&h), "ddd", "PHP's empty('0') skips the header");
+        assert_eq!(
+            read_auth_token(&h),
+            "ddd",
+            "PHP's empty('0') skips the header"
+        );
     }
 }

@@ -2,7 +2,7 @@
 
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use flate2::{write::GzEncoder, Compression};
+use flate2::{Compression, write::GzEncoder};
 use serde_json::{Map, Value, json};
 use std::future::Future;
 use std::io::Write;
@@ -19,7 +19,12 @@ pub struct Reply {
 
 impl Reply {
     pub fn json(status: u16, body: Value) -> Self {
-        Reply { status, body, headers: Vec::new(), after: None }
+        Reply {
+            status,
+            body,
+            headers: Vec::new(),
+            after: None,
+        }
     }
     pub fn ok(body: Value) -> Self {
         Self::json(200, body)
@@ -70,7 +75,10 @@ pub fn client_takes_gzip(accept_encoding: Option<&str>) -> bool {
         }
         let mut q = 1.0f64;
         for p in &bits[1..] {
-            if p.as_bytes().get(..2).is_some_and(|b| b.eq_ignore_ascii_case(b"q=")) {
+            if p.as_bytes()
+                .get(..2)
+                .is_some_and(|b| b.eq_ignore_ascii_case(b"q="))
+            {
                 q = p[2..].trim().parse().unwrap_or(0.0);
             }
         }
@@ -106,7 +114,10 @@ pub fn render(reply: Reply, compression: bool, takes_gzip: bool) -> (Response, O
     set("x-content-type-options", "nosniff");
     set("referrer-policy", "no-referrer");
     set("x-frame-options", "DENY");
-    set("content-security-policy", "default-src 'none'; frame-ancestors 'none'");
+    set(
+        "content-security-policy",
+        "default-src 'none'; frame-ancestors 'none'",
+    );
     set("strict-transport-security", "max-age=63072000");
     if compression {
         set("accept-encoding", "gzip");
@@ -139,19 +150,35 @@ mod tests {
         assert_eq!(h(&r, "x-content-type-options").as_deref(), Some("nosniff"));
         assert_eq!(h(&r, "referrer-policy").as_deref(), Some("no-referrer"));
         assert_eq!(h(&r, "x-frame-options").as_deref(), Some("DENY"));
-        assert_eq!(h(&r, "content-security-policy").as_deref(), Some("default-src 'none'; frame-ancestors 'none'"));
-        assert_eq!(h(&r, "strict-transport-security").as_deref(), Some("max-age=63072000"));
+        assert_eq!(
+            h(&r, "content-security-policy").as_deref(),
+            Some("default-src 'none'; frame-ancestors 'none'")
+        );
+        assert_eq!(
+            h(&r, "strict-transport-security").as_deref(),
+            Some("max-age=63072000")
+        );
         assert_eq!(h(&r, "accept-encoding"), None);
     }
 
     #[test]
     fn errors_have_the_php_shape() {
-        let ApiError::Reply(rep) = err(404, "no_route", "Not found") else { panic!() };
-        assert_eq!(rep.body, json!({"error": "no_route", "message": "Not found"}));
+        let ApiError::Reply(rep) = err(404, "no_route", "Not found") else {
+            panic!()
+        };
+        assert_eq!(
+            rep.body,
+            json!({"error": "no_route", "message": "Not found"})
+        );
         let mut extra = serde_json::Map::new();
         extra.insert("x".into(), json!(1));
-        let ApiError::Reply(rep) = err_extra(400, "a", "b", extra) else { panic!() };
-        assert_eq!(crate::php::json_encode(&rep.body), r#"{"error":"a","message":"b","x":1}"#);
+        let ApiError::Reply(rep) = err_extra(400, "a", "b", extra) else {
+            panic!()
+        };
+        assert_eq!(
+            crate::php::json_encode(&rep.body),
+            r#"{"error":"a","message":"b","x":1}"#
+        );
     }
 
     #[test]
