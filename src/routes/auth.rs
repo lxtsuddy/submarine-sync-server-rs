@@ -276,7 +276,9 @@ fn query_token(query: Option<&str>) -> String {
     for (k, v) in form_urlencoded::parse(query.unwrap_or("").as_bytes()) {
         if k == "token" {
             token = v.into_owned();
-        } else if k.starts_with("token[") {
+        } else if k.strip_prefix("token[").is_some_and(|rest| rest.contains(']')) {
+            // `token[...]` with its bracket closed is an array in PHP; an
+            // unclosed `token[` becomes the name `token_` and leaves `token` be.
             token = String::new();
         }
     }
@@ -811,4 +813,20 @@ pub async fn login_with_link(ctx: &mut Ctx) -> ApiResult {
     auth::clear_failed_logins(ctx.pool(), user_id, &ctx.ip).await?;
     ctx.audit(Some(user_id), Some(&email), "login_link", true, None).await?;
     Ok(Reply::ok(json!({"token": auth_token, "email": email})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::query_token;
+
+    #[test]
+    fn query_token_follows_php_get_rules() {
+        assert_eq!(query_token(Some("token=abc")), "abc");
+        assert_eq!(query_token(Some("token=a&token=b")), "b");
+        assert_eq!(query_token(Some("token=a&token[]=b")), "");
+        assert_eq!(query_token(Some("token[]=a&token=b")), "b");
+        assert_eq!(query_token(Some("token=abc&token[=x")), "abc");
+        assert_eq!(query_token(Some("token=a%2Bb+c")), "a+b c");
+        assert_eq!(query_token(None), "");
+    }
 }
