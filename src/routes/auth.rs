@@ -1,5 +1,5 @@
-//! Account routes: shared helpers (api.php:57-161), login, logout, account
-//! deletion and sign-in codes (added in later tasks: the rest).
+//! Account routes: shared helpers (api.php:57-161), sign-up, verification,
+//! first password, login, logout, account deletion, resets and sign-in codes.
 
 use crate::config::Config;
 use crate::http::pipeline::{AppState, Ctx};
@@ -64,7 +64,6 @@ pub(crate) async fn send_account_mail(
 }
 
 /// Accounts that count toward max_accounts: finished ones (not sign-ups never finished).
-#[allow(dead_code)] // sign-up (the next task) is its first caller
 pub(crate) async fn full_server(ctx: &Ctx) -> Result<bool, sqlx::Error> {
     let max = ctx.cfg().max_accounts;
     if max <= 0 {
@@ -154,6 +153,292 @@ fn hash_equals(a: &str, b: &str) -> bool {
 /// PHP truthiness of a string.
 fn truthy(s: &str) -> bool {
     !s.is_empty() && s != "0"
+}
+
+// ---------------------------------------------------------------------------
+// POST /auth/signup  { email }
+// ---------------------------------------------------------------------------
+pub async fn signup(ctx: &mut Ctx) -> ApiResult {
+    let (ip_max, ip_window) = ctx.cfg().limits.rate_ip_signup;
+    rate_limit::enforce(ctx.pool(), &format!("signup:ip:{}", ctx.rl_ip), ip_max, ip_window).await?;
+
+    if ctx.cfg().signup != "open" {
+        return Err(err(
+            403,
+            "signup_closed",
+            "This server takes new accounts by invitation. Ask its admin for a verify token, then choose \"Have a verify token?\".",
+        ));
+    }
+
+    // A full server says so to everybody, before any address is looked
+    // at: an answer that depended on the address would tell which ones
+    // have an account. Only finished accounts count: sign-ups nobody
+    // finishes can't fill the server.
+    if full_server(ctx).await? {
+        return Err(err(403, "signup_full", "This server takes no new accounts right now."));
+    }
+
+    let max_json = ctx.cfg().limits.max_json_bytes;
+    let body = ctx.read_json(max_json).await?;
+    let email = php::trim(&php::str_of(&body, "email").to_ascii_lowercase()).to_string();
+    if !util::valid_email(&email) {
+        let shown = if email.is_empty() { None } else { Some(php::mb_substr(&email, 191)) };
+        ctx.audit(None, shown.as_deref(), "signup_blocked", false, Some("invalid_email")).await?;
+        return Err(err(400, "invalid_email", "Provide a valid email"));
+    }
+
+    // Per-email signup cap: stops "rotate IP, hit one email" loops.
+    let (em_max, em_window) = ctx.cfg().limits.rate_email_signup;
+    rate_limit::enforce(ctx.pool(), &format!("signup:email:{email}"), em_max, em_window).await?;
+    let answer = json!({"status": "pending", "message": "Check your inbox"});
+
+    // The hour's sign-up mail is used up: nothing is made or changed (the
+    // code someone already has keeps working), and the answer is the same.
+    if !mail_budget_left(ctx, "verify").await? {
+        ctx.audit(None, Some(&email), "mail_suppressed", false, Some("verify")).await?;
+        return same_answer(ctx, answer, None).await;
+    }
+
+    let mut tx = ctx.pool().begin().await?;
+    // The account's row first, made if it isn't there; its lock keeps two
+    // sign-ups for one address apart. (A SELECT ... FOR UPDATE of an
+    // address that isn't there yet locks the gap around it in the email
+    // index instead, and sign-ups for new addresses in the same gap then
+    // deadlock on their inserts.)
+    let make = sqlx::query(r#"INSERT INTO users (email, status) VALUES (?, "pending") ON DUPLICATE KEY UPDATE id = id"#)
+        .bind(&email)
+        .execute(&mut *tx)
+        .await?;
+    let made = make.rows_affected() == 1; // 0 when the row was there (no CLIENT_FOUND_ROWS)
+    let existing = sqlx::query("SELECT id, status FROM users WHERE email = ? FOR UPDATE").bind(&email).fetch_optional(&mut *tx).await?;
+    let Some(existing) = existing else {
+        return Err(sqlx::Error::Protocol("RuntimeException: signup: the account row is not there after its insert".into()).into());
+    };
+    let user_id = db::int(&existing, "id");
+
+    // An active account's signup looks exactly like a new one from
+    // outside (the same answer at the same moment, with the same
+    // headers), so the endpoint can't be used to find out which addresses
+    // have an account. The existing account gets no mail.
+    if !made && db::string(&existing, "status") == "active" {
+        tx.rollback().await?;
+        ctx.audit(Some(user_id), Some(&email), "signup_blocked", false, Some("already_active")).await?;
+        return same_answer(ctx, answer, None).await;
+    }
+
+    if !made {
+        // An unfinished account is cleaned up after pending_user_max_age;
+        // a new sign-up starts that time again, so the new code lives.
+        sqlx::query(r#"UPDATE users SET created_at = NOW() WHERE id = ? AND status = "pending""#).bind(user_id).execute(&mut *tx).await?;
+        // Only the newest sign-up code works. An admin's invitation code
+        // (purpose "invite") is left alone, so a stranger signing up with
+        // an invited address can't cancel it. Deleted one by one by their
+        // key: a delete by user_id would lock gaps in that index too.
+        let old = sqlx::query(r#"SELECT token_hash FROM verify_tokens WHERE user_id = ? AND purpose = "verify""#)
+            .bind(user_id)
+            .fetch_all(&mut *tx)
+            .await?;
+        for h in &old {
+            sqlx::query("DELETE FROM verify_tokens WHERE token_hash = ?").bind(db::string(h, 0)).execute(&mut *tx).await?;
+        }
+    }
+    let verify_token = util::random_token(24);
+    sqlx::query(r#"INSERT INTO verify_tokens (token_hash, user_id, purpose, expires_at) VALUES (?, ?, "verify", ?)"#)
+        .bind(util::hash_token(&verify_token, &ctx.cfg().security.token_pepper))
+        .bind(user_id)
+        .bind(util::now() + ctx.cfg().limits.verify_token_ttl)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    ctx.audit(Some(user_id), Some(&email), "signup", true, None).await?;
+
+    // The answer goes out first, and the mail after it.
+    let (state, ip) = (ctx.state.clone(), ctx.ip.clone());
+    let job = async move {
+        let cfg = state.config.clone();
+        let pool = state.pool.clone();
+        let send = {
+            let (cfg, pool, email, token, ip) = (cfg.clone(), pool.clone(), email.clone(), verify_token.clone(), ip.clone());
+            async move { mailer::send_verify(&pool, &cfg, &email, &token, &ip).await }
+        };
+        if let Err(e) = send_account_mail(state, ip, "verify", user_id, email, send).await {
+            eprintln!("[submarine] {e}");
+        }
+    };
+    same_answer(ctx, answer, Some(Box::pin(job))).await
+}
+
+/// `$_GET['token']` as a string, with PHP's query rules: the last pair whose
+/// name is `token` or `token[...]` wins, and the bracket form makes an array,
+/// which is not a string.
+fn query_token(query: Option<&str>) -> String {
+    let mut token = String::new();
+    for (k, v) in form_urlencoded::parse(query.unwrap_or("").as_bytes()) {
+        if k == "token" {
+            token = v.into_owned();
+        } else if k.starts_with("token[") {
+            token = String::new();
+        }
+    }
+    token
+}
+
+// ---------------------------------------------------------------------------
+// POST /auth/verify { token }  (GET /auth/verify?token=... for the apps)
+// ---------------------------------------------------------------------------
+pub async fn verify(ctx: &mut Ctx) -> ApiResult {
+    let (ip_max, ip_window) = ctx.cfg().limits.rate_ip_verify;
+    rate_limit::enforce(ctx.pool(), &format!("verify:ip:{}", ctx.rl_ip), ip_max, ip_window).await?;
+
+    let token = if ctx.method == axum::http::Method::POST {
+        let max_json = ctx.cfg().limits.max_json_bytes;
+        php::str_of(&ctx.read_json(max_json).await?, "token")
+    } else {
+        query_token(ctx.query.as_deref())
+    };
+    let token = php::trim(&token).to_string();
+    if token.is_empty() || token.len() > 128 {
+        return Err(err(400, "missing_token", "Verification token required"));
+    }
+
+    // A sign-up code (verify) or an admin's invitation code (invite).
+    let token_hash = util::hash_token(&token, &ctx.cfg().security.token_pepper);
+    let row = sqlx::query(
+        r#"SELECT v.user_id, v.purpose, v.expires_at, v.used_at, u.email, u.status
+               FROM verify_tokens v JOIN users u ON u.id = v.user_id
+              WHERE v.token_hash = ? AND v.purpose IN ("verify", "invite")"#,
+    )
+    .bind(&token_hash)
+    .fetch_optional(ctx.pool())
+    .await?;
+    // One answer for every failure (unknown, used, expired, an account
+    // that already has its password).
+    let info = row.as_ref().map(|r| {
+        (db::int(r, "user_id"), db::string(r, "purpose"), db::int(r, "expires_at"), db::opt_int(r, "used_at").unwrap_or(0) != 0, db::string(r, "email"), db::string(r, "status"))
+    });
+    let Some((user_id, purpose, _, _, email, status)) = info.clone().filter(|i| !i.3 && i.2 >= util::now() && i.5 != "active") else {
+        let reason = match &info {
+            None => "unknown",
+            Some(i) if i.3 => "used",
+            Some(i) if i.5 == "active" => "already_active",
+            Some(_) => "expired",
+        };
+        ctx.audit(info.as_ref().map(|i| i.0), info.as_ref().map(|i| i.4.as_str()), "verify_failed", false, Some(reason)).await?;
+        return Err(err(400, "verify_failed", "Invalid or expired verification code"));
+    };
+    if status == "banned" {
+        return Err(err(403, "account_banned", "Account suspended"));
+    }
+    // A sign-up code can't finish an account once the server is full (an
+    // admin's invitation can: the admin chose to make it). The code stays
+    // usable until it expires, in case room is made.
+    if purpose == "verify" && full_server(ctx).await? {
+        return Err(err(403, "signup_full", "This server takes no new accounts right now."));
+    }
+
+    let mut tx = ctx.pool().begin().await?;
+    if !consume_token(&mut tx, &token_hash, &purpose).await? {
+        tx.rollback().await?;
+        ctx.audit(Some(user_id), Some(&email), "verify_failed", false, Some("used")).await?;
+        return Err(err(400, "verify_failed", "Invalid or expired verification code"));
+    }
+    let claim_token = util::random_token(24);
+    sqlx::query(r#"INSERT INTO verify_tokens (token_hash, user_id, purpose, expires_at) VALUES (?, ?, "claim", ?)"#)
+        .bind(util::hash_token(&claim_token, &ctx.cfg().security.token_pepper))
+        .bind(user_id)
+        .bind(util::now() + ctx.cfg().limits.claim_token_ttl)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    ctx.audit(Some(user_id), Some(&email), "verify", true, None).await?;
+    Ok(Reply::ok(json!({"claim_token": claim_token, "email": email})))
+}
+
+// ---------------------------------------------------------------------------
+// POST /auth/set-password { claim_token, password }
+// ---------------------------------------------------------------------------
+pub async fn set_password(ctx: &mut Ctx) -> ApiResult {
+    let max_json = ctx.cfg().limits.max_json_bytes;
+    let body = ctx.read_json(max_json).await?;
+    let claim = php::trim(&php::str_of(&body, "claim_token")).to_string();
+    let password = php::str_of(&body, "password");
+    let pw_min = ctx.cfg().limits.password_min_length;
+    if claim.is_empty() || claim.len() > 128 {
+        return Err(err(400, "invalid_input", &format!("claim_token + password (>= {pw_min} chars) required")));
+    }
+    if let Some(bad) = util::password_problem(&password, pw_min) {
+        return Err(err(400, "invalid_input", &bad));
+    }
+
+    let claim_hash = util::hash_token(&claim, &ctx.cfg().security.token_pepper);
+    let row = sqlx::query(
+        r#"SELECT v.user_id, v.expires_at, v.used_at, u.email, u.status
+               FROM verify_tokens v JOIN users u ON u.id = v.user_id
+              WHERE v.token_hash = ? AND v.purpose = "claim""#,
+    )
+    .bind(&claim_hash)
+    .fetch_optional(ctx.pool())
+    .await?;
+    // Choosing the first password is for an account that doesn't have one
+    // yet. A claim that outlived that (the account became active another
+    // way) is refused like an unknown one; a new password for an active
+    // account goes through reset-with-token, which also signs out.
+    let info = row.as_ref().map(|r| (db::int(r, "user_id"), db::int(r, "expires_at"), db::opt_int(r, "used_at").unwrap_or(0) != 0, db::string(r, "email"), db::string(r, "status")));
+    let Some((user_id, _, _, email, status)) = info.clone().filter(|i| !i.2 && i.1 >= util::now() && i.4 != "active") else {
+        let reason = match &info {
+            None => "unknown_claim",
+            Some(i) if i.2 => "used",
+            Some(i) if i.4 == "active" => "already_active",
+            Some(_) => "expired",
+        };
+        ctx.audit(info.as_ref().map(|i| i.0), info.as_ref().map(|i| i.3.as_str()), "set_password_failed", false, Some(reason)).await?;
+        return Err(err(400, "invalid_claim", "Invalid or expired claim token"));
+    };
+    if status == "banned" {
+        return Err(err(403, "account_banned", "Account suspended"));
+    }
+    // The cap again: verify checked it, but sign-up codes verified before
+    // any of their passwords was chosen would all have passed it. An
+    // admin's invitation still may (its row stays until this succeeds).
+    if full_server(ctx).await? {
+        let inv = sqlx::query(r#"SELECT 1 FROM verify_tokens WHERE user_id = ? AND purpose = "invite" LIMIT 1"#)
+            .bind(user_id)
+            .fetch_optional(ctx.pool())
+            .await?;
+        if inv.is_none() {
+            return Err(err(403, "signup_full", "This server takes no new accounts right now."));
+        }
+    }
+
+    let hash = auth::password_hash(&password).await;
+    let mut tx = ctx.pool().begin().await?;
+    if !consume_token(&mut tx, &claim_hash, "claim").await? {
+        tx.rollback().await?;
+        ctx.audit(Some(user_id), Some(&email), "set_password_failed", false, Some("used")).await?;
+        return Err(err(400, "invalid_claim", "Invalid or expired claim token"));
+    }
+    let upd = sqlx::query(
+        r#"UPDATE users SET password_hash = ?, status = "active", failed_login_count = 0, locked_until = NULL
+                              WHERE id = ? AND status = "pending""#,
+    )
+    .bind(&hash)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    if upd.rows_affected() != 1 {
+        tx.rollback().await?;
+        return Err(err(400, "invalid_claim", "Invalid or expired claim token"));
+    }
+    // The other sign-up, invitation and claim codes have done their job.
+    sqlx::query(r#"DELETE FROM verify_tokens WHERE user_id = ? AND purpose IN ("verify", "invite", "claim") AND token_hash <> ?"#)
+        .bind(user_id)
+        .bind(&claim_hash)
+        .execute(&mut *tx)
+        .await?;
+    let auth_token = issue_token(&mut tx, ctx, user_id).await?;
+    tx.commit().await?;
+    ctx.audit(Some(user_id), Some(&email), "set_password", true, None).await?;
+    Ok(Reply::ok(json!({"token": auth_token, "email": email})))
 }
 
 // ---------------------------------------------------------------------------
@@ -283,6 +568,131 @@ pub async fn delete_account(ctx: &mut Ctx) -> ApiResult {
     // Logged without the address: the account is gone.
     ctx.audit(None, None, "account_deleted", true, Some(&format!("uid={}", c.user_id))).await?;
     Ok(Reply::ok(json!({"ok": true})))
+}
+
+// ---------------------------------------------------------------------------
+// POST /auth/request-reset { email }
+// ---------------------------------------------------------------------------
+// The same answer whether or not the address has an account.
+pub async fn request_reset(ctx: &mut Ctx) -> ApiResult {
+    let (ip_max, ip_window) = ctx.cfg().limits.rate_ip_request_reset;
+    rate_limit::enforce(ctx.pool(), &format!("reset:ip:{}", ctx.rl_ip), ip_max, ip_window).await?;
+    let answer = json!({"status": "ok", "message": "If that email is registered, a reset code is on its way"});
+
+    let max_json = ctx.cfg().limits.max_json_bytes;
+    let body = ctx.read_json(max_json).await?;
+    let email = php::trim(&php::str_of(&body, "email").to_ascii_lowercase()).to_string();
+    if !util::valid_email(&email) {
+        return same_answer(ctx, answer, None).await;
+    }
+    let (em_max, em_window) = ctx.cfg().limits.rate_email_request_reset;
+    rate_limit::enforce(ctx.pool(), &format!("reset:email:{email}"), em_max, em_window).await?;
+
+    let row = sqlx::query("SELECT id, status FROM users WHERE email = ?").bind(&email).fetch_optional(ctx.pool()).await?;
+    let status = row.as_ref().map(|r| db::string(r, "status"));
+    if row.is_none() || status.as_deref() != Some("active") || !mailer::enabled(ctx.cfg()) {
+        let detail = match &status {
+            None => "no_such_user".to_string(),
+            Some(s) if s != "active" => format!("status:{s}"),
+            Some(_) => "mail_off".to_string(),
+        };
+        let uid = row.as_ref().map(|r| db::int(r, "id"));
+        ctx.audit(uid, Some(&email), "request_reset_blocked", false, Some(&detail)).await?;
+        return same_answer(ctx, answer, None).await;
+    }
+    let user_id = row.as_ref().map(|r| db::int(r, "id")).unwrap_or(0);
+    if !mail_budget_left(ctx, "reset").await? {
+        ctx.audit(Some(user_id), Some(&email), "mail_suppressed", false, Some("reset")).await?;
+        return same_answer(ctx, answer, None).await;
+    }
+    prune_tokens(ctx, user_id, "reset").await?;
+    let token = util::random_token(24);
+    sqlx::query(r#"INSERT INTO verify_tokens (token_hash, user_id, purpose, expires_at) VALUES (?, ?, "reset", ?)"#)
+        .bind(util::hash_token(&token, &ctx.cfg().security.token_pepper))
+        .bind(user_id)
+        .bind(util::now() + ctx.cfg().limits.reset_token_ttl)
+        .execute(ctx.pool())
+        .await?;
+    ctx.audit(Some(user_id), Some(&email), "request_reset", true, None).await?;
+    let (state, ip) = (ctx.state.clone(), ctx.ip.clone());
+    let job = async move {
+        let cfg = state.config.clone();
+        let pool = state.pool.clone();
+        let send = {
+            let (cfg, pool, email, token, ip) = (cfg.clone(), pool.clone(), email.clone(), token.clone(), ip.clone());
+            async move { mailer::send_reset(&pool, &cfg, &email, &token, &ip).await }
+        };
+        if let Err(e) = send_account_mail(state, ip, "reset", user_id, email, send).await {
+            eprintln!("[submarine] {e}");
+        }
+    };
+    same_answer(ctx, answer, Some(Box::pin(job))).await
+}
+
+// ---------------------------------------------------------------------------
+// POST /auth/reset-with-token { reset_token, password }
+// ---------------------------------------------------------------------------
+// A new password ends every sign-in of the account and the lock.
+pub async fn reset_with_token(ctx: &mut Ctx) -> ApiResult {
+    let max_json = ctx.cfg().limits.max_json_bytes;
+    let body = ctx.read_json(max_json).await?;
+    let token = php::trim(&php::str_of(&body, "reset_token")).to_string();
+    let password = php::str_of(&body, "password");
+    let pw_min = ctx.cfg().limits.password_min_length;
+    if token.is_empty() || token.len() > 128 {
+        return Err(err(400, "invalid_input", &format!("reset_token + password (>= {pw_min} chars) required")));
+    }
+    if let Some(bad) = util::password_problem(&password, pw_min) {
+        return Err(err(400, "invalid_input", &bad));
+    }
+
+    let token_hash = util::hash_token(&token, &ctx.cfg().security.token_pepper);
+    let row = sqlx::query(
+        r#"SELECT v.user_id, v.expires_at, v.used_at, u.email, u.status
+               FROM verify_tokens v JOIN users u ON u.id = v.user_id
+              WHERE v.token_hash = ? AND v.purpose = "reset""#,
+    )
+    .bind(&token_hash)
+    .fetch_optional(ctx.pool())
+    .await?;
+    let info = row.as_ref().map(|r| (db::int(r, "user_id"), db::int(r, "expires_at"), db::opt_int(r, "used_at").unwrap_or(0) != 0, db::string(r, "email"), db::string(r, "status")));
+    let Some((uid, _, _, email, status)) = info.clone().filter(|i| !i.2 && i.1 >= util::now()) else {
+        let reason = match &info {
+            None => "unknown",
+            Some(i) if i.2 => "used",
+            Some(_) => "expired",
+        };
+        ctx.audit(info.as_ref().map(|i| i.0), info.as_ref().map(|i| i.3.as_str()), "reset_failed", false, Some(reason)).await?;
+        return Err(err(400, "reset_failed", "Invalid or expired reset code"));
+    };
+    if status == "banned" {
+        return Err(err(403, "account_banned", "Account suspended"));
+    }
+    if status != "active" {
+        ctx.audit(Some(uid), Some(&email), "reset_failed", false, Some("inactive")).await?;
+        return Err(err(400, "reset_failed", "Invalid or expired reset code"));
+    }
+
+    let hash = auth::password_hash(&password).await;
+    let mut tx = ctx.pool().begin().await?;
+    if !consume_token(&mut tx, &token_hash, "reset").await? {
+        tx.rollback().await?;
+        ctx.audit(Some(uid), Some(&email), "reset_failed", false, Some("used")).await?;
+        return Err(err(400, "reset_failed", "Invalid or expired reset code"));
+    }
+    sqlx::query("UPDATE users SET password_hash = ?, failed_login_count = 0, locked_until = NULL WHERE id = ?")
+        .bind(&hash)
+        .bind(uid)
+        .execute(&mut *tx)
+        .await?;
+    // Every other code of the account goes too: a sign-in code someone
+    // else saw must not outlive the new password.
+    sqlx::query("DELETE FROM verify_tokens WHERE user_id = ? AND token_hash <> ?").bind(uid).bind(&token_hash).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM auth_tokens WHERE user_id = ?").bind(uid).execute(&mut *tx).await?;
+    let auth_token = issue_token(&mut tx, ctx, uid).await?;
+    tx.commit().await?;
+    ctx.audit(Some(uid), Some(&email), "reset_password", true, None).await?;
+    Ok(Reply::ok(json!({"token": auth_token, "email": email})))
 }
 
 // ---------------------------------------------------------------------------

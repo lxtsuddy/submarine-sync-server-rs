@@ -13,9 +13,14 @@ pub async fn dispatch(ctx: &mut Ctx) -> ApiResult {
     let path = ctx.path.clone();
     match (m, path.as_str()) {
         (Method::GET, "/health") => Ok(Reply::ok(json!({"ok": true, "time": crate::util::now()}))),
+        (Method::POST, "/auth/signup") => auth::signup(ctx).await,
+        (Method::GET | Method::POST, "/auth/verify") => auth::verify(ctx).await,
+        (Method::POST, "/auth/set-password") => auth::set_password(ctx).await,
         (Method::POST, "/auth/login") => auth::login(ctx).await,
         (Method::POST, "/auth/logout") => auth::logout(ctx).await,
         (Method::POST, "/auth/delete-account") => auth::delete_account(ctx).await,
+        (Method::POST, "/auth/request-reset") => auth::request_reset(ctx).await,
+        (Method::POST, "/auth/reset-with-token") => auth::reset_with_token(ctx).await,
         (Method::POST, "/auth/request-login") => auth::request_login(ctx).await,
         (Method::POST, "/auth/login-with-link") => auth::login_with_link(ctx).await,
         _ => Err(err(404, "no_route", "Not found")),
