@@ -124,7 +124,7 @@ pub(crate) async fn prune_tokens(ctx: &Ctx, user_id: i64, purpose: &str) -> Resu
 /// stops.
 pub(crate) async fn same_answer(ctx: &Ctx, answer: Value, after: Option<After>) -> ApiResult {
     ctx.hold_until(ctx.cfg().limits.account_mail_floor_ms).await;
-    let reply = Reply::ok(answer);
+    let reply = Reply::ok(answer).header("connection", "close");
     Ok(match after {
         Some(job) => reply.then(job),
         None => reply,
