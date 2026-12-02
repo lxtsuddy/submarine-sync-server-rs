@@ -442,14 +442,14 @@ fn from_env(c: &mut Value, env: &Env) {
     int(c, "SUBMARINE_QUOTA_RECORDS", &["quota", "records"]);
     int(c, "SUBMARINE_QUOTA_PROFILES", &["quota", "profiles"]);
     int(c, "SUBMARINE_QUOTA_SHARES", &["quota", "shares"]);
-    if let Some(rec) = env_value(env, "SUBMARINE_QUOTA_RECORDS") {
-        if ctype_digit(rec) {
-            set(
-                c,
-                &["quota", "share_records"],
-                json!(php::int_from_str(rec)),
-            );
-        }
+    if let Some(rec) = env_value(env, "SUBMARINE_QUOTA_RECORDS")
+        && ctype_digit(rec)
+    {
+        set(
+            c,
+            &["quota", "share_records"],
+            json!(php::int_from_str(rec)),
+        );
     }
     str_(c, "SUBMARINE_LISTEN", &["listen"]);
 

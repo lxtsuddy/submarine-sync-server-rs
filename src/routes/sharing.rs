@@ -1002,10 +1002,9 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             .bind(&sid)
             .execute(&mut *tx)
             .await
+            && db::sqlstate(&e).as_deref() != Some("42S02")
         {
-            if db::sqlstate(&e).as_deref() != Some("42S02") {
-                return Err(e.into());
-            }
+            return Err(e.into());
         }
         sync_delta::forget(&mut tx, &partition).await?;
         tx.commit().await?;

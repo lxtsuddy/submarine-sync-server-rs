@@ -294,7 +294,7 @@ async fn command(admin: &Admin<'_>, cmd: &str, args: &[String], yes: bool) -> R<
                     ),
                     false,
                 );
-                if php::trim(&typed).to_ascii_lowercase() != u.email.to_ascii_lowercase() {
+                if !php::trim(&typed).eq_ignore_ascii_case(&u.email) {
                     return fail("Not deleted.");
                 }
             }

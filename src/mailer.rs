@@ -646,7 +646,7 @@ mod tests {
                     .iter()
                     .rev()
                     .nth(1)
-                    .is_some_and(|p| p.to_ascii_uppercase() == "AUTH LOGIN")
+                    .is_some_and(|p| p.eq_ignore_ascii_case("AUTH LOGIN"))
                 {
                     "334 UGFzc3dvcmQ6".into()
                 } else {

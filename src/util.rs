@@ -316,7 +316,7 @@ pub fn json_shape_ok(raw: &[u8]) -> bool {
         return true;
     }
     let mut keys = vec![0usize; MAX_JSON_DEPTH + 2];
-    let mut is_object = vec![false; MAX_JSON_DEPTH + 2];
+    let mut is_object = [false; MAX_JSON_DEPTH + 2];
     let mut depth = 0usize;
     let mut i = 0usize;
     while i < len {
