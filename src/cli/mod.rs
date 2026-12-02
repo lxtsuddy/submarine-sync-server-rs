@@ -2,6 +2,7 @@
 //! Each subcommand parses its own arguments the way its PHP script does.
 
 pub mod migrate;
+pub mod serve;
 
 const USAGE: &str = "Usage: submarine-sync-server <serve|migrate|cron|admin> [arguments]
 
@@ -23,6 +24,7 @@ pub fn main(args: Vec<String>) -> i32 {
             0
         }
         "migrate" => rt.block_on(migrate::run(rest)),
+        "serve" => rt.block_on(serve::run(rest)),
         _ => {
             eprint!("Unknown command: {cmd}\n\n{USAGE}");
             2

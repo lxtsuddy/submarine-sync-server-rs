@@ -5,4 +5,5 @@ pub mod db;
 pub mod http;
 pub mod php;
 pub mod rate_limit;
+pub mod routes;
 pub mod util;
