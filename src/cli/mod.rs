@@ -1,6 +1,8 @@
 //! The command line: `submarine-sync-server <serve|migrate|cron|admin> [arguments]`.
 //! Each subcommand parses its own arguments the way its PHP script does.
 
+pub mod migrate;
+
 const USAGE: &str = "Usage: submarine-sync-server <serve|migrate|cron|admin> [arguments]
 
   serve                  Run the HTTP server.
@@ -15,12 +17,12 @@ pub fn main(args: Vec<String>) -> i32 {
         return 2;
     };
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
-    let _ = (&rt, rest);
     match cmd.as_str() {
         "help" | "--help" | "-h" => {
             print!("{USAGE}");
             0
         }
+        "migrate" => rt.block_on(migrate::run(rest)),
         _ => {
             eprint!("Unknown command: {cmd}\n\n{USAGE}");
             2
