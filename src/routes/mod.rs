@@ -23,6 +23,9 @@ pub async fn dispatch(ctx: &mut Ctx) -> ApiResult {
         (Method::POST, "/auth/reset-with-token") => auth::reset_with_token(ctx).await,
         (Method::POST, "/auth/request-login") => auth::request_login(ctx).await,
         (Method::POST, "/auth/login-with-link") => auth::login_with_link(ctx).await,
+        (Method::GET, "/sync/profiles") => sync::profiles(ctx).await,
+        (Method::POST, "/sync/delete") => sync::delete(ctx).await,
+        (Method::POST, "/sync") => sync::sync(ctx).await,
         _ => Err(err(404, "no_route", "Not found")),
     }
 }
