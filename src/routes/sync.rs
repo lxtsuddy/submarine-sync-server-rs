@@ -388,7 +388,7 @@ async fn drop_empty_counter(pool: &MySqlPool, user_id: i64, profile: &str) -> Re
 }
 
 /// `round($x, 1)` as PHP prints it: `5` for 5.0, `1.5` for 1.5.
-fn php_round_1(x: f64) -> String {
+pub(crate) fn php_round_1(x: f64) -> String {
     let r = (x * 10.0).round() / 10.0;
     let s = format!("{r}");
     s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
