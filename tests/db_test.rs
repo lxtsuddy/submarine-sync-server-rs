@@ -50,3 +50,29 @@ async fn schema_applies_twice() {
     assert!(changed.is_empty());
     assert!(tables >= 15);
 }
+
+#[tokio::test]
+async fn string_helper_renders_integers_and_booleans_like_pdo() {
+    let Some(pool) = common::test_pool().await else { return };
+    let row = sqlx::query("SELECT CAST(1 AS UNSIGNED) AS u").fetch_one(&pool).await.unwrap();
+    assert_eq!(db::string(&row, "u"), "1");
+    let ip = common::uniq("bool");
+    sqlx::query(r#"INSERT INTO auth_events (ip_address, event, success, created_at) VALUES (?, "t", 1, 1)"#)
+        .bind(&ip)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let row = sqlx::query("SELECT success FROM auth_events WHERE ip_address = ?").bind(&ip).fetch_one(&pool).await.unwrap();
+    assert_eq!(db::string(&row, "success"), "1");
+    assert_eq!(db::int(&row, "success"), 1);
+}
+
+#[tokio::test]
+async fn bad_credentials_count_as_unavailable() {
+    use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
+    use std::str::FromStr;
+    let Ok(url) = std::env::var("SUBMARINE_TEST_DB_URL") else { return };
+    let opts = db::tune(MySqlConnectOptions::from_str(&url).unwrap().password("definitely-wrong"));
+    let err = MySqlPoolOptions::new().max_connections(1).connect_with(opts).await.unwrap_err();
+    assert!(db::is_unavailable(&err), "{err:?}");
+}

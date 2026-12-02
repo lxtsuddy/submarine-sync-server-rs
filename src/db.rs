@@ -78,7 +78,8 @@ pub fn opt_string<I: ColumnIndex<MySqlRow> + Copy>(row: &MySqlRow, i: I) -> Opti
     if raw.is_null() {
         return None;
     }
-    if opt_int(row, i).is_some() && raw.type_info().name().contains("INT") {
+    let name = raw.type_info().name().to_string();
+    if name.contains("INT") || name == "BOOLEAN" {
         return opt_int(row, i).map(|v| v.to_string());
     }
     row.try_get_unchecked::<String, _>(i).ok()
@@ -102,7 +103,25 @@ pub fn sqlstate(e: &sqlx::Error) -> Option<String> {
     e.as_database_error()?.code().map(|c| c.into_owned())
 }
 
-/// The database can't be reached (PHP answers 503 db_unavailable then).
+/// The database can't be reached (PHP answers 503 db_unavailable then): PHP maps any
+/// connect failure to it, and the server's refusals at connect time arrive as
+/// `Error::Database` with 1040 (too many connections), 1044/1045 (access denied),
+/// 1049 (unknown database), 1129 (host blocked), 1130 (host not allowed).
 pub fn is_unavailable(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::PoolTimedOut | sqlx::Error::Io(_) | sqlx::Error::Tls(_) | sqlx::Error::PoolClosed)
+        || matches!(error_number(e), Some(1040 | 1044 | 1045 | 1049 | 1129 | 1130))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_variants() {
+        assert!(is_unavailable(&sqlx::Error::PoolTimedOut));
+        assert!(is_unavailable(&sqlx::Error::PoolClosed));
+        assert!(is_unavailable(&sqlx::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionRefused))));
+        assert!(!is_unavailable(&sqlx::Error::RowNotFound));
+        assert!(!is_unavailable(&sqlx::Error::Protocol("x".into())));
+    }
 }
