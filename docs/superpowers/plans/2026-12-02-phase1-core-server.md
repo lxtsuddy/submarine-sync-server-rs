@@ -23,7 +23,7 @@
 - bcrypt: new hashes are `$2y$12$` (`format_for_version(Version::TwoY)`, cost 12). Every hash and verify runs in `tokio::task::spawn_blocking`.
 - Time floors (`hold_until`) are measured from the `tokio::time::Instant` taken when the handler starts.
 - Server log lines go to stderr with the `[submarine] ` prefix and PHP's exact texts. Codes, tokens and recipient addresses never appear in the log.
-- JSON output: `php::json_encode` (serde_json, plus ` `/` ` escaped as PHP does). JSON input: `php::json_decode` (invalid → empty object, like PHP's `?: []`).
+- JSON output: `php::json_encode` (serde_json, with U+2028 and U+2029 escaped as PHP does). JSON input: `php::json_decode` (invalid → empty object, like PHP's `?: []`).
 - Intended differences from PHP are exactly the five in the spec: start-time config (TOML), refusal to start on bad config, no `mail` transport, `listen`/`SUBMARINE_LISTEN`, and PHP command names in messages replaced by `submarine-sync-server <cmd>` / `config.toml`.
 - Commit after every task with a message ending in:
   ```
@@ -1690,7 +1690,7 @@ fn rand_octet() -> u8 {
     rand::random_range(1..=254)
 }
 ```
-Add `rand = "0.10.4"` under `[dev-dependencies]` too if the test can't see the main dependency (integration tests can use the crate's dependencies only through the crate itself; adding it to dev-dependencies is the simple fix).
+(Integration tests can use the crate's `[dependencies]`, `rand` included.)
 
 - [ ] **Step 2: Run them to see them fail**
 
@@ -2277,7 +2277,6 @@ async fn base_path() {
     assert_eq!(get(&app, "/submarineX/health").await.0, 404);
 }
 ```
-Add `rand` to `[dev-dependencies]` if Task 6 didn't.
 
 - [ ] **Step 2: Run them to see them fail**
 
