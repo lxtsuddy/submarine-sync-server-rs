@@ -32,6 +32,20 @@ fn float_to_int(f: f64) -> i64 {
     if f.is_finite() { f as i64 } else { 0 }
 }
 
+/// zend_dval_to_lval for a float value: non-finite gives 0, in range truncates,
+/// and out of range wraps modulo 2^64 (PHP 8 `(int)`, unlike the string path).
+fn wrap_float_to_int(f: f64) -> i64 {
+    if !f.is_finite() {
+        return 0;
+    }
+    if (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&f) {
+        return f as i64;
+    }
+    // Out of range means |f| >= 2^63, so f is integral and fmod is exact.
+    let m = f % 18_446_744_073_709_551_616.0;
+    (m as i128).rem_euclid(1i128 << 64) as u64 as i64
+}
+
 static NUMERIC_PREFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?").unwrap());
 
@@ -54,7 +68,7 @@ pub fn int_cast(v: Option<&Value>) -> i64 {
     match v {
         None | Some(Value::Null) => 0,
         Some(Value::Bool(b)) => i64::from(*b),
-        Some(Value::Number(n)) => n.as_i64().unwrap_or_else(|| float_to_int(n.as_f64().unwrap_or(0.0))),
+        Some(Value::Number(n)) => n.as_i64().unwrap_or_else(|| wrap_float_to_int(n.as_f64().unwrap_or(0.0))),
         Some(Value::String(s)) => int_from_str(s),
         Some(Value::Array(a)) => i64::from(!a.is_empty()),
         Some(Value::Object(o)) => i64::from(!o.is_empty()),
@@ -203,6 +217,15 @@ mod tests {
         assert_eq!(int_cast(Some(&json!([]))), 0);
         assert_eq!(int_cast(Some(&json!([0]))), 1);
         assert_eq!(int_cast(Some(&json!({"a": 1}))), 1);
+        // Out-of-range floats wrap modulo 2^64 (zend_dval_to_lval), not saturate.
+        // 1e20 = 5 * 2^64 + 7766279631452241920, and that remainder is below 2^63.
+        assert_eq!(int_cast(Some(&json!(1e20))), 7766279631452241920);
+        // Decodes as a float: 18446744073709551615 rounds to 2^64, and 2^64 mod 2^64 is 0.
+        assert_eq!(int_cast(Some(&json!(18446744073709551615u64))), 0);
+        // -1e20 = -5 * 2^64 - 7766279631452241920, so the wrapped value is the negation.
+        assert_eq!(int_cast(Some(&json!(-1e20))), -7766279631452241920);
+        // 2^63 mod 2^64 = 2^63, which as a signed value is i64::MIN.
+        assert_eq!(int_cast(Some(&json!(9223372036854775808u64))), i64::MIN);
     }
 
     #[test]
