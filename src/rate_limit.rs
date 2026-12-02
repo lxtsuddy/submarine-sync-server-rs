@@ -47,6 +47,15 @@ pub async fn reset(pool: &MySqlPool, bucket: &str) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+/// Count a hit; past `max` in the window, 429 (the bucket isn't named: it can hold an email or an address).
+pub async fn enforce(pool: &MySqlPool, bucket: &str, max: i64, window: i64) -> Result<(), crate::http::response::ApiError> {
+    if hit(pool, bucket, window).await? > max {
+        let crate::http::response::ApiError::Reply(r) = crate::http::response::err(429, "rate_limited", "Too many requests, slow down") else { unreachable!() };
+        return Err(crate::http::response::ApiError::Reply(r.header("retry-after", window.to_string())));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::key;
