@@ -174,6 +174,50 @@ pub fn round_1(x: f64) -> String {
     s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
 }
 
+/// urlencode(): only `[A-Za-z0-9_.-]` stay; a space is `+`; every other byte is `%XX`
+/// (upper-case hex). Unlike form_urlencoded, `*` and `~` are encoded too.
+pub fn urlencode(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' => o.push(b as char),
+            b' ' => o.push('+'),
+            _ => o.push_str(&format!("%{b:02X}")),
+        }
+    }
+    o
+}
+
+/// http_build_query() of string fields, in their order.
+pub fn http_build_query(fields: &[(&str, String)]) -> String {
+    fields
+        .iter()
+        .map(|(k, v)| format!("{}={}", urlencode(k), urlencode(v)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// number_format($n) of an integer: thousands separated by commas.
+pub fn number_format(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut o = String::new();
+    if n < 0 {
+        o.push('-');
+    }
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            o.push(',');
+        }
+        o.push(c);
+    }
+    o
+}
+
+/// ctype_digit() of a string: not empty, ASCII digits only.
+pub fn ctype_digit(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES): PHP still
 /// escapes U+2028 and U+2029 under those flags.
 pub fn json_encode(v: &Value) -> String {
@@ -356,5 +400,37 @@ mod tests {
         assert_eq!(round_1(1.5), "1.5");
         assert_eq!(round_1(1.0 / 1024.0), "0");
         assert_eq!(round_1(0.25), "0.3");
+    }
+
+    #[test]
+    fn urlencode_like_php() {
+        // php -r 'echo urlencode("a*b~c d");' → a%2Ab%7Ec+d
+        assert_eq!(urlencode("a*b~c d"), "a%2Ab%7Ec+d");
+        assert_eq!(urlencode("AZaz09_.-"), "AZaz09_.-");
+        assert_eq!(urlencode("a&b=c/é"), "a%26b%3Dc%2F%C3%A9");
+        // http_build_query(['q' => 'a b*~', 'page' => 3])
+        assert_eq!(
+            http_build_query(&[("q", "a b*~".to_string()), ("page", "3".to_string())]),
+            "q=a+b%2A%7E&page=3"
+        );
+        assert_eq!(http_build_query(&[]), "");
+    }
+
+    #[test]
+    fn number_format_like_php() {
+        assert_eq!(number_format(0), "0");
+        assert_eq!(number_format(999), "999");
+        assert_eq!(number_format(1000), "1,000");
+        assert_eq!(number_format(1234567), "1,234,567");
+        assert_eq!(number_format(-1234), "-1,234");
+    }
+
+    #[test]
+    fn ctype_digit_like_php() {
+        assert!(ctype_digit("0123"));
+        assert!(!ctype_digit(""));
+        assert!(!ctype_digit("12a"));
+        assert!(!ctype_digit("-1"));
+        assert!(!ctype_digit(" 1"));
     }
 }

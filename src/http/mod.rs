@@ -1,6 +1,7 @@
 pub mod body;
 pub mod pipeline;
 pub mod response;
+pub mod vars;
 
 use axum::http::HeaderMap;
 

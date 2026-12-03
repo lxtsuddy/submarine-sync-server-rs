@@ -317,10 +317,6 @@ fn filter_validate_int(v: &str) -> Option<i64> {
     }
 }
 
-fn ctype_digit(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
-}
-
 /// `(int) $digits * $factor...` the way PHP does it: a product that doesn't
 /// fit an int becomes a float, which no check accepts afterwards.
 fn digits_times(digits: &str, factors: &[i64]) -> Value {
@@ -369,7 +365,7 @@ fn from_env(c: &mut Value, env: &Env) {
     int(c, "SUBMARINE_MAX_ACCOUNTS", &["max_accounts"]);
     str_(c, "SUBMARINE_BASE_PATH", &["base_path"]);
     if let Some(days) = env_value(env, "SUBMARINE_TOKEN_TTL_DAYS") {
-        let v = if ctype_digit(days) {
+        let v = if php::ctype_digit(days) {
             digits_times(days, &[86400])
         } else {
             Value::String(days.to_string())
@@ -426,7 +422,7 @@ fn from_env(c: &mut Value, env: &Env) {
     );
 
     if let Some(mb) = env_value(env, "SUBMARINE_QUOTA_MB") {
-        let bytes = if ctype_digit(mb) {
+        let bytes = if php::ctype_digit(mb) {
             digits_times(mb, &[1024, 1024])
         } else {
             Value::String(mb.to_string())
@@ -443,7 +439,7 @@ fn from_env(c: &mut Value, env: &Env) {
     int(c, "SUBMARINE_QUOTA_PROFILES", &["quota", "profiles"]);
     int(c, "SUBMARINE_QUOTA_SHARES", &["quota", "shares"]);
     if let Some(rec) = env_value(env, "SUBMARINE_QUOTA_RECORDS")
-        && ctype_digit(rec)
+        && php::ctype_digit(rec)
     {
         set(
             c,
@@ -514,7 +510,7 @@ pub fn valid_proxy_entry(t: &str) -> bool {
         return true;
     }
     if let Some((net, bits)) = t.split_once('/') {
-        if !ctype_digit(bits) || parse_ip(net).is_none() {
+        if !php::ctype_digit(bits) || parse_ip(net).is_none() {
             return false;
         }
         let max = if net.contains(':') { 128 } else { 32 };
