@@ -19,7 +19,7 @@ failures). `SUBMARINE_E2E_KEEP=1` keeps the stack for a look afterwards.
   on the host's network, with Docker's socket, and with this folder and the temporary folder at the
   same paths, so `SUBMARINE_TEST_ADMIN_CMD` is the same `docker compose … exec` command as before.
   `e2e.sh` builds both images itself.
-- **PHP commands become Rust ones** (kind 3):
+- **PHP commands become Rust ones:**
   - the admin password hash comes from `submarine-sync-server admin hash-password`, with the
     password on its standard input twice, instead of `php -r password_hash(…)`;
   - `php bin/admin.php` becomes `submarine-sync-server admin`.
@@ -44,3 +44,21 @@ failures). `SUBMARINE_E2E_KEEP=1` keeps the stack for a look afterwards.
 
 The PHP-only paths in "what is served" (`/.htaccess`, `/index.php`, …) stay: the Rust server answers
 404 for them, as it should.
+
+## ops-test.sh
+
+New; the PHP repo has no automated test of `submarine-sync`. It works on a git copy of this folder with
+two release tags and a local bare repository as origin, and runs the command in `ops.Dockerfile`'s
+container as you. In order:
+
+1. `setup.sh`;
+2. `set`;
+3. `start`, `status` and `invite`;
+4. `admin-password --generate`, then signing in to the panel with the printed password;
+5. `backup`, `backups` and `restore --yes`, checking that the accounts are those of the backup;
+6. `set` and `restart`;
+7. `update --yes v0.0.2`, with an image name whose registry can't be reached, so the image is built
+   here; this checks the version and the backup from before the update;
+8. `uninstall --purge`.
+
+`install.sh` (root, packages, firewall, DNS) is not tested here.

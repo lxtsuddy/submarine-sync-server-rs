@@ -113,6 +113,7 @@ CAPMAIL="e2e-cap-$(secret 4)@example.com"
 CAPCODE=$($dc exec -T app submarine-sync-server admin invite "$CAPMAIL" | grep -oE '^ {4}[0-9a-f]{48}' | tr -d ' ' | head -1)
 CAPCLAIM=$(curl -s "http://127.0.0.1:18080/auth/verify?token=$CAPCODE" | sed -n 's/.*"claim_token":"\([^"]*\)".*/\1/p')
 CAPTOK=$(curl -s -H 'Content-Type: application/json' -d "{\"claim_token\":\"$CAPCLAIM\",\"password\":\"e2e password 1A\"}" http://127.0.0.1:18080/auth/set-password | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+[ -n "$CAPTOK" ] || fail "could not sign in for the 413 check"
 is "a sync body over 6 MB is refused" "$(head -c 7000000 /dev/zero | curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Auth-Token: $CAPTOK" -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:18080/sync)" 413
 
 echo "---- the admin panel over plain http (SUBMARINE_ADMIN_ALLOW_HTTP_LOCAL=1 here)"
