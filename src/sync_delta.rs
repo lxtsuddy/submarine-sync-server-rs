@@ -291,7 +291,7 @@ impl Delta {
     pub fn is_delta(&self) -> bool {
         self.asked()
             && self.exists
-            && hash_equals(&self.epoch, &self.since_epoch)
+            && php::hash_equals(&self.epoch, &self.since_epoch)
             && self.since_rev.is_some_and(|s| s <= self.start)
     }
 
@@ -347,15 +347,6 @@ impl Delta {
         }
         m
     }
-}
-
-/// PHP hash_equals on two strings.
-fn hash_equals(a: &str, b: &str) -> bool {
-    a.len() == b.len()
-        && a.bytes()
-            .zip(b.bytes())
-            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-            == 0
 }
 
 /// Deleting a partition: inside its transaction, first lock the counter

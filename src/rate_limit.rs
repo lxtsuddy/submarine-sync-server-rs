@@ -66,13 +66,12 @@ pub async fn enforce(
     window: i64,
 ) -> Result<(), crate::http::response::ApiError> {
     if hit(pool, bucket, window).await? > max {
-        let crate::http::response::ApiError::Reply(r) =
-            crate::http::response::err(429, "rate_limited", "Too many requests, slow down")
-        else {
-            unreachable!()
-        };
-        return Err(crate::http::response::ApiError::Reply(
-            r.header("retry-after", window.to_string()),
+        return Err(crate::http::response::err_with_header(
+            429,
+            "rate_limited",
+            "Too many requests, slow down",
+            "retry-after",
+            window.to_string(),
         ));
     }
     Ok(())

@@ -153,6 +153,27 @@ pub fn mb_substr(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
 
+/// PHP hash_equals on two strings.
+pub fn hash_equals(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+/// PHP truthiness of a string.
+pub fn truthy(s: &str) -> bool {
+    !s.is_empty() && s != "0"
+}
+
+/// `round($x, 1)` as PHP prints it: `5` for 5.0, `1.5` for 1.5.
+pub fn round_1(x: f64) -> String {
+    let r = (x * 10.0).round() / 10.0;
+    let s = format!("{r}");
+    s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
+}
+
 /// json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES): PHP still
 /// escapes U+2028 and U+2029 under those flags.
 pub fn json_encode(v: &Value) -> String {
@@ -327,5 +348,13 @@ mod tests {
     #[test]
     fn mb_substr_counts_characters() {
         assert_eq!(mb_substr("ééé", 2), "éé");
+    }
+
+    #[test]
+    fn quota_text_numbers() {
+        assert_eq!(round_1(5.0), "5");
+        assert_eq!(round_1(1.5), "1.5");
+        assert_eq!(round_1(1.0 / 1024.0), "0");
+        assert_eq!(round_1(0.25), "0.3");
     }
 }

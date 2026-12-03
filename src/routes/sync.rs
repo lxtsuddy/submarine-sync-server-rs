@@ -12,9 +12,6 @@ use std::sync::LazyLock;
 
 static PROFILE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{1,32}$").unwrap());
-static UUID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{1,64}$").unwrap());
-static ETYPE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9_]{1,24}$").unwrap());
-static HEX_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]*$").unwrap());
 
 // ---------------------------------------------------------------------------
 // GET /sync/profiles  [auth] — the caller's cloud profiles, for the
@@ -181,7 +178,10 @@ pub async fn sync(ctx: &mut Ctx) -> ApiResult {
     let quota_bytes = ctx.cfg().quota.bytes;
     let max_rows = ctx.cfg().quota.records;
     let max_profiles = ctx.cfg().quota.profiles;
-    let quota_text = format!("{} MB", php_round_1(quota_bytes as f64 / (1024.0 * 1024.0)));
+    let quota_text = format!(
+        "{} MB",
+        php::round_1(quota_bytes as f64 / (1024.0 * 1024.0))
+    );
 
     let mut is_new = false;
     if has_records {
@@ -293,7 +293,10 @@ pub async fn sync(ctx: &mut Ctx) -> ApiResult {
         let uat = php::str_of(r, "updated_at");
         // \z, not $: a $ also matches before a trailing newline (Rust's $ without
         // the m flag is \z).
-        if !UUID_RE.is_match(&uuid) || !ETYPE_RE.is_match(&etype) || !util::valid_sync_stamp(&uat) {
+        if !util::UUID_RE.is_match(&uuid)
+            || !util::ETYPE_RE.is_match(&etype)
+            || !util::valid_sync_stamp(&uat)
+        {
             continue;
         }
         let deleted = !php::empty(php::field(r, "deleted"));
@@ -303,7 +306,7 @@ pub async fn sync(ctx: &mut Ctx) -> ApiResult {
         };
         let blob = match blob {
             None => None,
-            Some(Value::String(s)) if s.len() <= 2 * 1024 * 1024 && HEX_RE.is_match(s) => {
+            Some(Value::String(s)) if s.len() <= 2 * 1024 * 1024 && util::HEX_RE.is_match(s) => {
                 Some(s.clone())
             }
             Some(_) => continue,
@@ -502,23 +505,4 @@ async fn drop_empty_counter(
     .execute(pool)
     .await?;
     Ok(())
-}
-
-/// `round($x, 1)` as PHP prints it: `5` for 5.0, `1.5` for 1.5.
-pub(crate) fn php_round_1(x: f64) -> String {
-    let r = (x * 10.0).round() / 10.0;
-    let s = format!("{r}");
-    s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::php_round_1;
-    #[test]
-    fn quota_text_numbers() {
-        assert_eq!(php_round_1(5.0), "5");
-        assert_eq!(php_round_1(1.5), "1.5");
-        assert_eq!(php_round_1(1.0 / 1024.0), "0");
-        assert_eq!(php_round_1(0.25), "0.3");
-    }
 }

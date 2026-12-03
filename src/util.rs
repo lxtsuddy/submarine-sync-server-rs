@@ -83,6 +83,13 @@ pub fn filter_validate_email(email: &str) -> bool {
     tld.as_bytes()[0].is_ascii_alphabetic() || tld.to_ascii_lowercase().starts_with("xn--")
 }
 
+/// A record's uuid, entity type and hex blob, as /sync and /shares/sync check them.
+pub(crate) static UUID_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[0-9a-f]{1,64}$").unwrap());
+pub(crate) static ETYPE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-z0-9_]{1,24}$").unwrap());
+pub(crate) static HEX_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]*$").unwrap());
+
 static STAMP_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([0-9]{15}):[0-9]{5}:[0-9A-Za-z]{1,26}$").unwrap());
 

@@ -44,20 +44,11 @@ pub struct Caller {
     pub token_hash: String,
 }
 
-/// The header's value as PHP's `$_SERVER` holds it (several lines joined with ", "), or `""`
-/// when absent or `empty()` (so `""` and `"0"`).
+/// The header's value as PHP's `$_SERVER` holds it, or `""` when absent. Any other value,
+/// `"0"` included, is there: under Apache/FPM the `getallheaders()` fallback gives PHP the
+/// raw `"0"`.
 fn read_header(headers: &HeaderMap, name: &str) -> String {
-    let lines: Vec<String> = headers
-        .get_all(name)
-        .iter()
-        .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
-        .collect();
-    let v = lines.join(", ");
-    if v.is_empty() || v == "0" {
-        String::new()
-    } else {
-        v
-    }
+    crate::http::header_joined(headers, name).unwrap_or_default()
 }
 
 /// Auth::readAuthToken: `X-Auth-Token` first, then `Authorization: Bearer`; `""` when neither.
@@ -275,8 +266,8 @@ mod tests {
         h.insert("authorization", HeaderValue::from_static("Bearer ddd"));
         assert_eq!(
             read_auth_token(&h),
-            "ddd",
-            "PHP's empty('0') skips the header"
+            "0",
+            "under Apache/FPM, PHP's getallheaders() fallback gives the raw '0'"
         );
     }
 }

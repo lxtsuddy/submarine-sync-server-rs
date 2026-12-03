@@ -173,20 +173,6 @@ pub(crate) async fn issue_token(
     Ok(token)
 }
 
-/// PHP hash_equals on two strings.
-fn hash_equals(a: &str, b: &str) -> bool {
-    a.len() == b.len()
-        && a.bytes()
-            .zip(b.bytes())
-            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-            == 0
-}
-
-/// PHP truthiness of a string.
-fn truthy(s: &str) -> bool {
-    !s.is_empty() && s != "0"
-}
-
 // ---------------------------------------------------------------------------
 // POST /auth/signup  { email }
 // ---------------------------------------------------------------------------
@@ -667,7 +653,8 @@ pub async fn login(ctx: &mut Ctx) -> ApiResult {
     // locked one and a wrong password apart. A locked account's password isn't
     // checked at all: an answer that changed for the right password would tell
     // a guesser they had it.
-    let usable = row.is_some() && row_hash.as_deref().is_some_and(truthy) && row_status == "active";
+    let usable =
+        row.is_some() && row_hash.as_deref().is_some_and(php::truthy) && row_status == "active";
     let locked = usable && row_locked_until.is_some_and(|t| t > util::now());
     let ok_pwd = if usable && !locked && !password.contains('\0') {
         auth::password_verify(&password, row_hash.as_deref().unwrap_or("")).await
@@ -740,7 +727,7 @@ pub async fn login(ctx: &mut Ctx) -> ApiResult {
         None => true,
         Some(s) => {
             db::string(s, "status") != "active"
-                || !hash_equals(&row_hash, &db::string(s, "password_hash"))
+                || !php::hash_equals(&row_hash, &db::string(s, "password_hash"))
         }
     };
     if changed {

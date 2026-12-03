@@ -58,6 +58,22 @@ pub fn err(status: u16, code: &str, message: &str) -> ApiError {
     err_extra(status, code, message, Map::new())
 }
 
+/// The `{ error, message }` answer itself, for code that needs a `Reply`.
+pub fn error_reply(status: u16, code: &str, message: &str) -> Reply {
+    Reply::json(status, json!({"error": code, "message": message}))
+}
+
+/// `err`, with one header on the answer (PHP's `header(..)` before sendError).
+pub fn err_with_header(
+    status: u16,
+    code: &str,
+    message: &str,
+    name: &'static str,
+    value: impl Into<String>,
+) -> ApiError {
+    ApiError::Reply(error_reply(status, code, message).header(name, value))
+}
+
 pub fn err_extra(status: u16, code: &str, message: &str, extra: Map<String, Value>) -> ApiError {
     let mut body = json!({"error": code, "message": message});
     if let Value::Object(m) = &mut body {

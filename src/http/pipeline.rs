@@ -2,14 +2,15 @@
 //! global rate limit, the base path and `/api` prefix, then the routes.
 
 use crate::config::Config;
-use crate::http::response::{self, ApiError, ApiResult, Reply, err};
+use crate::http::header_joined;
+use crate::http::response::{self, ApiError, ApiResult, Reply, err, err_with_header};
 use crate::{audit, db, rate_limit, routes, util};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, Method};
 use axum::response::Response;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::mysql::MySqlPool;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -51,7 +52,7 @@ impl Ctx {
 
     /// The header's value; several lines of it are joined with ", ".
     pub fn header(&self, name: &str) -> Option<String> {
-        joined(&self.headers, name)
+        header_joined(&self.headers, name)
     }
 
     pub async fn read_json(&mut self, max: usize) -> Result<Value, ApiError> {
@@ -97,19 +98,6 @@ impl Ctx {
     }
 }
 
-fn joined(headers: &HeaderMap, name: &str) -> Option<String> {
-    let lines: Vec<String> = headers
-        .get_all(name)
-        .iter()
-        .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
-        .collect();
-    if lines.is_empty() {
-        None
-    } else {
-        Some(lines.join(", "))
-    }
-}
-
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new().fallback(handle).with_state(state)
 }
@@ -131,7 +119,7 @@ async fn handle(
     let (parts, body) = req.into_parts();
     let cfg = state.config.clone();
     let mut resolver = util::Resolver::default();
-    let header_value = joined(&parts.headers, &cfg.security.client_ip_header);
+    let header_value = header_joined(&parts.headers, &cfg.security.client_ip_header);
     let ip = util::client_ip(
         &remote,
         header_value.as_deref(),
@@ -185,15 +173,12 @@ async fn run(ctx: &mut Ctx, raw_path: &str) -> ApiResult {
             ctx.audit(None, None, "rate_limited", false, Some("global"))
                 .await?;
         }
-        let ApiError::Reply(r) = err(
+        return Err(err_with_header(
             429,
             "rate_limited",
             "Slow down (too many requests from this address)",
-        ) else {
-            unreachable!()
-        };
-        return Err(ApiError::Reply(
-            r.header("retry-after", global_window.to_string()),
+            "retry-after",
+            global_window.to_string(),
         ));
     }
 
@@ -239,18 +224,16 @@ pub fn strip_api(path: &str) -> String {
 
 /// The catch block of api.php:794-808.
 fn db_error_reply(e: &sqlx::Error) -> Reply {
-    let failure = |status: u16, code: &str, message: &str| {
-        Reply::json(status, json!({"error": code, "message": message}))
-    };
     if matches!(db::error_number(e), Some(1020 | 1205 | 1213)) {
         eprintln!("[submarine] busy: {e}");
-        failure(503, "busy", "The server was busy; try again.").header("retry-after", "1")
+        response::error_reply(503, "busy", "The server was busy; try again.")
+            .header("retry-after", "1")
     } else if db::is_unavailable(e) {
         eprintln!("[submarine] database connection failed: {e}");
-        failure(503, "db_unavailable", "The database is not reachable.")
+        response::error_reply(503, "db_unavailable", "The database is not reachable.")
     } else {
         eprintln!("[submarine] {e}");
-        failure(500, "internal", "Internal server error")
+        response::error_reply(500, "internal", "Internal server error")
     }
 }
 

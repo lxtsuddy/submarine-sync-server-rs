@@ -9,8 +9,7 @@
 //!     public key (sealed_dek).
 
 use crate::http::pipeline::Ctx;
-use crate::http::response::{ApiError, ApiResult, Reply, err};
-use crate::routes::sync::php_round_1;
+use crate::http::response::{ApiError, ApiResult, Reply, err, err_with_header};
 use crate::sync_delta::{self, Part, Rec};
 use crate::{auth, db, mailer, php, rate_limit, util};
 use regex::Regex;
@@ -26,9 +25,6 @@ static SHARE_ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{16
 static NAME_STRIP_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[\p{Cc}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]").unwrap()
 });
-static UUID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{1,64}$").unwrap());
-static ETYPE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9_]{1,24}$").unwrap());
-static HEX_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]*$").unwrap());
 
 /// A deleted share's id is kept (deleted_shares) so that nobody can register it
 /// again. Without this, a former member who knows the id could re-create it as
@@ -404,8 +400,12 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
                         return Err(e.into());
                     }
                     if attempt >= 2 {
-                        return Err(ApiError::Reply(
-                            Reply::json(503, json!({"error": "busy", "message": "The server was busy; try again."})).header("retry-after", "1"),
+                        return Err(err_with_header(
+                            503,
+                            "busy",
+                            "The server was busy; try again.",
+                            "retry-after",
+                            "1",
                         ));
                     }
                     tokio::time::sleep(Duration::from_micros(rand::random_range(20000..=80000)))
@@ -749,8 +749,8 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             if uuid.is_empty()
                 || etype.is_empty()
                 || uat.is_empty()
-                || !UUID_RE.is_match(&uuid)
-                || !ETYPE_RE.is_match(&etype)
+                || !util::UUID_RE.is_match(&uuid)
+                || !util::ETYPE_RE.is_match(&etype)
                 || !util::valid_sync_stamp(&uat)
             {
                 continue;
@@ -762,7 +762,9 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             };
             let blob = match blob {
                 None => None,
-                Some(Value::String(s)) if s.len() <= 2 * 1024 * 1024 && HEX_RE.is_match(s) => {
+                Some(Value::String(s))
+                    if s.len() <= 2 * 1024 * 1024 && util::HEX_RE.is_match(s) =>
+                {
                     Some(s.clone())
                 }
                 Some(_) => continue,
@@ -820,7 +822,7 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             } else {
                 format!(
                     "This shared profile is full ({} MB). Remove some items, then sync again.",
-                    php_round_1(share_quota_bytes as f64 / (1024.0 * 1024.0))
+                    php::round_1(share_quota_bytes as f64 / (1024.0 * 1024.0))
                 )
             };
             return Err(err(507, "quota_exceeded", &message));
@@ -1057,7 +1059,9 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
 
 /// One try of /shares/create's transaction. `Ok(Err(..))` is an answer that
 /// ends the request (PHP's rollBack + sendError); `Err(..)` is a database
-/// error that reaches the retry loop (PHP's outer catch).
+/// error that reaches the retry loop (PHP's outer catch), after an explicit
+/// rollback (PHP's `if ($db->inTransaction()) $db->rollBack();`), so that no
+/// lock of this try is still held when the next one starts.
 async fn create_once(
     pool: &MySqlPool,
     uid: i64,
@@ -1067,6 +1071,33 @@ async fn create_once(
     max_shares: i64,
 ) -> Result<Result<(), ApiError>, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    match create_in(&mut tx, uid, sid, name, sdek, max_shares).await {
+        Ok(Ok(())) => {
+            tx.commit().await?;
+            Ok(Ok(()))
+        }
+        Ok(Err(answer)) => {
+            tx.rollback().await?;
+            Ok(Err(answer))
+        }
+        Err(e) => {
+            let _ = tx.rollback().await;
+            Err(e)
+        }
+    }
+}
+
+/// The statements of one try, on its transaction. Commit and rollback are
+/// `create_once`'s: an answer (`Ok(Err(..))`) is rolled back, as PHP does
+/// before each sendError, and so is a database error.
+async fn create_in(
+    tx: &mut MySqlConnection,
+    uid: i64,
+    sid: &str,
+    name: &str,
+    sdek: &str,
+    max_shares: i64,
+) -> Result<Result<(), ApiError>, sqlx::Error> {
     // One create at a time per account (the share cap below). Only the
     // account's row is locked, never a share row that may not exist yet: a lock
     // on a missing key is a gap lock, and two accounts holding one each
@@ -1077,13 +1108,11 @@ async fn create_once(
         .await?;
     if lock_me.is_none() {
         // The account was deleted meanwhile.
-        tx.rollback().await?;
         return Ok(Err(err(401, "invalid_token", "Unknown token")));
     }
     // A deleted id stays deleted. A plain read, without a lock: a locking
     // read of an id that isn't there would be a gap lock again.
-    if share_deleted_conn(&mut tx, sid).await? {
-        tx.rollback().await?;
+    if share_deleted_conn(tx, sid).await? {
         return Ok(Err(err(
             410,
             "share_deleted",
@@ -1106,7 +1135,6 @@ async fn create_once(
                 .await?;
         owner = lk.as_ref().map(|r| db::int(r, 0));
         if owner.is_none() {
-            tx.rollback().await?;
             return Ok(Err(err(
                 410,
                 "share_deleted",
@@ -1115,7 +1143,6 @@ async fn create_once(
         }
     }
     if owner.is_some_and(|o| o != uid) {
-        tx.rollback().await?;
         return Ok(Err(err(409, "share_exists", "share_id already taken")));
     }
     // Each share has its own storage, so the number one account can own is
@@ -1126,7 +1153,6 @@ async fn create_once(
             .fetch_one(&mut *tx)
             .await?;
         if db::int(&owned, 0) >= max_shares {
-            tx.rollback().await?;
             return Ok(Err(err(
                 507,
                 "quota_exceeded",
@@ -1148,7 +1174,7 @@ async fn create_once(
             .await;
         if let Err(e) = ins {
             // A deadlock has already ended the transaction on the server.
-            tx.rollback().await?;
+            // The rollback is create_once's, before the retry loop sees this.
             if db::sqlstate(&e).as_deref() != Some("23000") {
                 return Err(e);
             }
@@ -1174,7 +1200,6 @@ async fn create_once(
     .bind(util::now())
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
     Ok(Ok(()))
 }
 

@@ -6,12 +6,9 @@ use flate2::read::GzDecoder;
 use serde_json::{Map, Value};
 use std::io::Read;
 
+/// The header's value, `""` when absent.
 fn header(h: &HeaderMap, name: &str) -> String {
-    h.get_all(name)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .collect::<Vec<_>>()
-        .join(", ")
+    super::header_joined(h, name).unwrap_or_default()
 }
 
 /// PHP's gzdecode($raw, $max) inflates in growing rounds and gives up once a
@@ -164,6 +161,18 @@ mod tests {
             .unwrap(),
             serde_json::json!({})
         );
+    }
+
+    #[tokio::test]
+    async fn content_type_with_obs_text_is_still_json() {
+        // PHP's explode(';')[0] sees application/json whatever bytes follow.
+        let mut h = HeaderMap::new();
+        h.insert(
+            "content-type",
+            HeaderValue::from_bytes(b"application/json; charset=\xe9").unwrap(),
+        );
+        let v = read(br#"{"a":"b"}"#.to_vec(), h, 100, false).await.unwrap();
+        assert_eq!(v["a"], "b");
     }
 
     #[tokio::test]
