@@ -19,6 +19,11 @@ non-zero if any suite fails, and `run.sh` ends with `ALL SUITES PASS` or `FAILED
 The server's log (stdout and stderr of every `serve` the suites start) is kept in `target/parity/server.log`;
 `run.sh` empties it at the start of each run. The file is written from the container, so it belongs to root.
 
+Acceptance (phase 1): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` (with the dev DB)
+are clean, and `scripts/parity.sh` ends with `ALL SUITES PASS` twice in a row, with no 48-hex-digit string in
+`server.log` (`grep -E '[0-9a-f]{48}' target/parity/server.log` prints nothing). The `smoke-test` step first rewrites the
+TOML file with `write-toml.php` and stops waiting for the port if the server process has died.
+
 The default list is `harness-test api-test auth-test delta-test gzip-test mail-test admin-cli-test smoke-test`.
 `admin-test` (the web admin panel) is phase 2 and is not in the list.
 

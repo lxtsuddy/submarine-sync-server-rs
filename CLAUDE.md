@@ -14,20 +14,20 @@ Unless a path says otherwise, every `src/…`, `bin/…`, `tests/…` and `schem
 
 Stack: axum + tokio + sqlx (MySQL), one binary with the subcommands `serve | migrate | cron | admin`. The work is split into three phases: 1. the core server and CLI, 2. the web admin panel, 3. deployment (Docker, `install.sh`, the `submarine-sync` command). The design for each phase is in `docs/superpowers/specs/`; read the current phase's spec before you change its structure.
 
-State: nothing is written yet. There is no `Cargo.toml`. When you scaffold, add the real build/test commands to this file.
+## Commands
+
+- `cargo build`, `cargo test`, `cargo test --lib <module>` (for example `cargo test --lib util`).
+- `eval "$(scripts/dev-db.sh)"` starts (or reuses) a MariaDB container and exports `SUBMARINE_TEST_DB_URL`. Run it before `cargo test`, or the DB integration tests skip themselves.
+- `scripts/parity.sh [suite ...]` builds the release binary and runs the PHP suites against it in Docker. With no arguments it runs every suite and ends with `ALL SUITES PASS`. The server log is in `target/parity/server.log`.
+- `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` must both be clean.
 
 ## Running the reference suites (parity oracle)
 
 `php` and `mariadb` are not installed on this machine; `docker` is. The PHP repo's end-to-end suites (`tests/*-test.php`, see its `tests/README.md`) talk to a server over HTTP **and to its database directly**. So the Rust server must run against the same MariaDB the suites use. They empty the database, and they refuse to run without `SUBMARINE_TEST_DISPOSABLE=1`.
 
-```sh
-# against a server on 127.0.0.1:18120 (the default), from the PHP repo:
-export SUBMARINE_CONFIG_FILE=/path/to/test-config.php SUBMARINE_TEST_DISPOSABLE=1
-export SUBMARINE_TEST_URL=http://127.0.0.1:18120
-for t in tests/*-test.php; do php "$t" || echo "FAILED: $t"; done   # or one: php tests/delta-test.php
-```
+The suites now run through `scripts/parity.sh` (see `tests/parity/README.md`). The script builds the runner image and a throwaway MariaDB, and runs the suites in `tests/parity/` (copies of the PHP ones, plus the harness) against the release binary. `scripts/parity.sh api-test delta-test` runs just those. The suites start and restart the server themselves.
 
-This needs a PHP 8.1+ with `pdo_mysql` and `curl`, so a script that runs these suites against the Rust server is one of the first things to build. Each check prints `PASS`/`FAIL`, and each suite ends with `ALL PASS` or a count of failures. `json-shape-test.php` and `config-test.php` need no server. `tests/docker/e2e.sh` builds and tests the Docker stack.
+Each check prints `PASS`/`FAIL`, and each suite ends with `ALL PASS` or a count of failures. `json-shape-test.php` and `config-test.php` need no server and are Rust unit tests now. `tests/docker/e2e.sh` in the PHP repo builds and tests the Docker stack.
 
 ## Request pipeline (see `src/api.php`, top to bottom)
 
