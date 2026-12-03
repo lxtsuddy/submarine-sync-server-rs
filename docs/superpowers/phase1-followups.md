@@ -3,13 +3,6 @@
 These items were left open when phase 1 finished. The final review triaged every one as "can wait". It covers
 review findings made during the work, the controller's rulings, and the final whole-branch review.
 
-## Before phase 2 (admin panel)
-
-- The `dockerGateway` check at `tests/parity/admin-test.php:56` still calls PHP's `Util::dockerGateway()` inside
-  the test process. When `admin-test` joins the default suite list, delete that check and port it to a Rust unit
-  test (assertion change kind 4).
-- `Util::isHttps` is already ported as `util::is_https`. The panel uses it.
-
 ## Before phase 3 (deployment)
 
 - **DB pool policy:** 32 connections and a 5 s acquire timeout. When the pool runs out, the server answers 503
@@ -39,6 +32,8 @@ review findings made during the work, the controller's rulings, and the final wh
 | 500 log line | `[submarine] {e}`. | `Class: msg @ file:line`. |
 | Handler panic | Drops the connection. The audit found none reachable from client input. | 500 `internal`. |
 | `/shares/create` retry | A failed ROLLBACK after 40001/1020 is ignored and the retry proceeds. | Surfaces the error. |
+| Admin panel DB error | A `Set-Cookie` the panel had set before the error is not sent. | `setcookie()` already happened, so the 500/503 JSON carries it. |
+| Admin panel multipart forms | Odd bodies (a part without a name, a broken boundary, non-UTF-8 names) parse the way `multer` reads them. | PHP's rfc1867 parser. |
 
 ## Code tidy-ups
 

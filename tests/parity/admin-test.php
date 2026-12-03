@@ -1,5 +1,5 @@
 <?php
-// Phase 2: the web admin panel. Not in run.sh's default list until then.
+// The web admin panel. In run.sh's default list since phase 2.
 // The web admin panel and the admin command line.
 //   php tests/admin-test.php
 declare(strict_types=1);
@@ -53,7 +53,6 @@ check('the sign-in page', [$r['code'], str_contains($r['body'], 'Admin password'
 // A reverse proxy here that passes the public name on (without proxy headers)
 // is not a browser on this machine.
 check('switched on, from this machine but under another name: refused', panel('GET', '', [], ['Host' => 'sync.example.test'])['code'], 403);
-check('the gateway rule is only for the Docker image', \Submarine\Lib\Util::dockerGateway(), null);
 check('with a trailing slash too', panel('GET', '/')['code'], 200);
 check('a near miss is a 404', req('GET', '/managex')['code'], 404);
 preg_match('/^content-security-policy: ([^\r\n]+)/mi', $r['head'], $csp);

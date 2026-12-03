@@ -24,8 +24,9 @@ are clean, and `scripts/parity.sh` ends with `ALL SUITES PASS` twice in a row, w
 `server.log` (`grep -E '[0-9a-f]{48}' target/parity/server.log` prints nothing). The `smoke-test` step first rewrites the
 TOML file with `write-toml.php` and stops waiting for the port if the server process has died.
 
-The default list is `harness-test api-test auth-test delta-test gzip-test mail-test admin-cli-test smoke-test`.
-`admin-test` (the web admin panel) is phase 2 and is not in the list.
+Phase 2 adds `admin-test` (the web admin panel) to the default list; acceptance is the same, with nine suites.
+
+The default list is `harness-test api-test auth-test delta-test gzip-test mail-test admin-cli-test admin-test smoke-test`.
 
 ## Settings: two files
 
@@ -87,7 +88,7 @@ The Rust server refuses to start on bad settings, where PHP answered every reque
   with the two `hash-password` runs (279-292) done through `bin_run()` (output is stdout and stderr together), and each
   `bin/cron.php` / `bin/migrate.php` `exec` replaced by `bin_run(['cron'])` / `bin_run(['migrate'])`.
 - `admin-test.php`: lines 168-180 and 255-326 removed (now in `admin-cli-test.php`), and a first comment line saying
-  it is phase 2 and not in `run.sh`'s default list.
+  it is in `run.sh`'s default list since phase 2.
 
 ### 4. In-process PHP checks moved to Rust
 
@@ -100,6 +101,7 @@ unit tests now (Tasks 3, 4, 6; Task 10 for the dummy hash).
   "client IP on the wire" section stays); the "stamp rule" section (503-517).
 - `auth-test.php`: the `Auth::dummyHash()` cost check (83-84) and the `Util::rateKeyIp` loop (228-237). The cron run
   (579) is `bin_run(['cron'])`.
+- `admin-test.php`: the `Util::dockerGateway()` check (PHP line 56, "the gateway rule is only for the Docker image"), now `util::tests::the_gateway_rule_is_only_for_the_docker_image`; the other gateway cases are `util::gateway_from_route`'s tests.
 
 ## Adjustments against the plan's line numbers
 

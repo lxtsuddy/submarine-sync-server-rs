@@ -17,7 +17,7 @@ TOML=/tmp/parity/test-config.php.toml
 php tests/parity/write-toml.php
 SUBMARINE_CONFIG_FILE=$TOML "$SUBMARINE_TEST_BIN" migrate --wait=60 || exit 1
 
-suites=${*:-harness-test api-test auth-test delta-test gzip-test mail-test admin-cli-test smoke-test}
+suites=${*:-harness-test api-test auth-test delta-test gzip-test mail-test admin-cli-test admin-test smoke-test}
 failed=""
 for s in $suites; do
   echo "==== $s"
