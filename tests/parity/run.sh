@@ -22,9 +22,10 @@ failed=""
 for s in $suites; do
   echo "==== $s"
   if [ "$s" = smoke-test ]; then
+    php tests/parity/write-toml.php
     SUBMARINE_CONFIG_FILE=$TOML "$SUBMARINE_TEST_BIN" serve >>/out/server.log 2>&1 &
     pid=$!
-    php -r 'for ($i = 0; $i < 150 && !@fsockopen("127.0.0.1", 18120); $i++) usleep(100000);'
+    php -r 'for ($i = 0; $i < 150 && !@fsockopen("127.0.0.1", 18120); $i++) { if (!file_exists("/proc/" . $argv[1])) break; usleep(100000); }' "$pid"
     SUBMARINE_TEST_URL=http://127.0.0.1:18120 \
     SUBMARINE_TEST_ADMIN_CMD="env SUBMARINE_CONFIG_FILE=$TOML $SUBMARINE_TEST_BIN admin" \
       php tests/parity/smoke-test.php || failed="$failed $s"
