@@ -5,8 +5,8 @@ use hmac::{Hmac, KeyInit, Mac};
 use regex::Regex;
 use sha2::Sha256;
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv6Addr};
-use std::sync::LazyLock;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::{LazyLock, OnceLock};
 
 pub fn now() -> i64 {
     std::time::SystemTime::now()
@@ -310,6 +310,39 @@ pub async fn is_https(
         .map(|p| php::trim(p).to_ascii_lowercase())
         .unwrap_or_default();
     proto == "https" && !trusted.is_empty() && is_trusted_proxy(remote, trusted, r).await
+}
+
+/// Util::dockerGateway: in the Docker image (SUBMARINE_IN_DOCKER=1), the container's default
+/// gateway, the address connections from the host machine to the published port arrive
+/// from. None anywhere else, and when it can't be read: outside a container, the default
+/// gateway is a router.
+pub fn docker_gateway() -> Option<String> {
+    static GW: OnceLock<Option<String>> = OnceLock::new();
+    GW.get_or_init(|| {
+        if std::env::var("SUBMARINE_IN_DOCKER").as_deref() != Ok("1") {
+            return None;
+        }
+        gateway_from_route(&std::fs::read_to_string("/proc/net/route").ok()?)
+    })
+    .clone()
+}
+
+/// The default route's gateway in /proc/net/route text. Destination 0.0.0.0 is the default
+/// route; the gateway is a 32-bit number in the machine's own byte order.
+pub fn gateway_from_route(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let gw = f.get(2).copied().unwrap_or("");
+        if f.get(1) == Some(&"00000000")
+            && gw.len() == 8
+            && gw.bytes().all(|b| b.is_ascii_hexdigit())
+            && gw != "00000000"
+        {
+            let n = u32::from_str_radix(gw, 16).ok()?;
+            return Some(Ipv4Addr::from(n.to_ne_bytes()).to_string());
+        }
+    }
+    None
 }
 
 pub const MAX_OBJECT_KEYS: usize = 1000;
@@ -768,5 +801,36 @@ mod tests {
         assert!(json_shape_ok(b"{\"a\":1}"));
         let small = format!("{{{}}}", keys(0..=1500));
         assert!(small.len() < 16384 && json_shape_ok(small.as_bytes()));
+    }
+
+    const ROUTE: &str = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+eth0\t00000000\t0101A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\n\
+eth0\t0001A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n";
+
+    #[test]
+    #[cfg(target_endian = "little")]
+    fn the_default_route_gives_the_gateway() {
+        // The gateway is a 32-bit number in the machine's own byte order (PHP: pack('L')).
+        assert_eq!(gateway_from_route(ROUTE).as_deref(), Some("192.168.1.1"));
+        assert_eq!(
+            gateway_from_route("eth0 00000000 010011AC 0003\n").as_deref(),
+            Some("172.17.0.1")
+        );
+    }
+
+    #[test]
+    fn no_default_route_no_gateway() {
+        assert_eq!(gateway_from_route(""), None);
+        assert_eq!(gateway_from_route("eth0\t0001A8C0\t0101A8C0\t0001\n"), None);
+        assert_eq!(gateway_from_route("eth0\t00000000\t00000000\t0001\n"), None);
+        assert_eq!(gateway_from_route("eth0\t00000000\t0101A8C\t0003\n"), None);
+        assert_eq!(gateway_from_route("eth0\t00000000\t0101A8CZ\t0003\n"), None);
+    }
+
+    #[test]
+    fn the_gateway_rule_is_only_for_the_docker_image() {
+        // SUBMARINE_IN_DOCKER is not set where the tests run.
+        assert_eq!(std::env::var("SUBMARINE_IN_DOCKER").ok(), None);
+        assert_eq!(docker_gateway(), None);
     }
 }

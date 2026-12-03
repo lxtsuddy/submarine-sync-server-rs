@@ -7,6 +7,7 @@ license = "MIT"
 description = "Submarine sync server (Rust port of the PHP server)"
 
 [dependencies]
+argon2 = "0.6.0"
 axum = "0.8.9"
 base64 = "0.23.1"
 bcrypt = "0.19.3"
@@ -35,3 +36,17 @@ webpki-roots = "1.0.12"
 
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }
+
+# PHP's argon2 hashes cost 64 MiB and 4 passes; unoptimised, one check takes seconds.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+# A cost-12 bcrypt hash takes seconds unoptimised; tests/panel_test.rs makes three.
+[profile.dev.package.bcrypt]
+opt-level = 3
+
+[profile.dev.package.blowfish]
+opt-level = 3

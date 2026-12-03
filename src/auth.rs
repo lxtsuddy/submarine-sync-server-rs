@@ -28,9 +28,20 @@ pub async fn password_hash(password: &str) -> String {
 
 pub async fn password_verify(password: &str, hash: &str) -> bool {
     let (pw, hash) = (password.to_string(), hash.to_string());
-    tokio::task::spawn_blocking(move || bcrypt::verify(pw, &hash).unwrap_or(false))
+    tokio::task::spawn_blocking(move || verify_now(&pw, &hash))
         .await
         .unwrap_or(false)
+}
+
+/// PHP's password_verify for the hashes PHP makes: bcrypt (`$2y$`) and argon2 (`$argon2i$`,
+/// `$argon2id$`, which the admin password hash may be). The parameters come from the hash.
+fn verify_now(pw: &str, hash: &str) -> bool {
+    if hash.starts_with("$argon2i$") || hash.starts_with("$argon2id$") {
+        use argon2::{Argon2, PasswordHash, PasswordVerifier};
+        return PasswordHash::new(hash)
+            .is_ok_and(|h| Argon2::default().verify_password(pw.as_bytes(), &h).is_ok());
+    }
+    bcrypt::verify(pw, hash).unwrap_or(false)
 }
 
 /// `password_needs_rehash($hash, PASSWORD_DEFAULT)`: not `$2y$` at cost 12.
@@ -269,5 +280,18 @@ mod tests {
             "0",
             "under Apache/FPM, PHP's getallheaders() fallback gives the raw '0'"
         );
+    }
+
+    #[tokio::test]
+    async fn php_argon2_hashes_verify() {
+        const I: &str = "$argon2i$v=19$m=65536,t=4,p=1$VjRzMTJLbjhGc2NVanNzeQ$i0IjKpRm7gl6q+XamUd5xdgSXaJzyDrM/w59PrjoErs";
+        const ID: &str = "$argon2id$v=19$m=65536,t=4,p=1$eUlyNVpXLmdsVkowZWIzSQ$H0Tl8VHcoVkEJWDKAFjgw+lrjP0ZgLRGpgkYpyzh950";
+        assert!(password_verify("admin pass phrase 1", I).await);
+        assert!(password_verify("admin pass phrase 1", ID).await);
+        assert!(!password_verify("admin pass phrase 2", ID).await);
+        assert!(
+            !password_verify("admin pass phrase 1", "$argon2id$v=19$m=65536,t=4,p=1$junk").await
+        );
+        assert!(!password_verify("x", "$argon2i$").await);
     }
 }
