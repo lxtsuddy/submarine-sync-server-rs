@@ -1,0 +1,9 @@
+# Only what the image is built from; everything else stays out (.env and
+# config.toml hold secrets, target/ is large).
+*
+!Cargo.toml
+!Cargo.lock
+!schema.sql
+!config.example.toml
+!src
+!docker/entrypoint.sh
