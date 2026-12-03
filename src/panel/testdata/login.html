@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Submarine sync: admin</title><style nonce="bm9uY2Uw/+==">:root{--bg:#f6f7f9;--card:#fff;--ink:#1b1f24;--muted:#5b6672;--line:#dde2e8;--accent:#0b6bcb;--bad:#b42318;--ok:#067647;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1318;--card:#171c22;--ink:#e6eaef;--muted:#9aa5b1;--line:#2a323c;--accent:#5aa9f5;--bad:#f97066;--ok:#47cd89;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:24px 16px}
+main{max-width:1100px;margin:0 auto}h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:0 0 10px}
+.muted{color:var(--muted)}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:0 0 16px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat b{display:block;font-size:20px}.stat span{color:var(--muted);font-size:12px}
+form.inline{display:inline}input,button{font:inherit}
+input[type=text],input[type=email],input[type=password],input[type=search]{padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);min-width:0}
+button{padding:7px 12px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}button.danger{color:var(--bad)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:8px 6px;border-top:1px solid var(--line);vertical-align:top;white-space:nowrap}
+th{font-weight:600;color:var(--muted);font-size:12px;border-top:0}td.actions{white-space:normal;min-width:260px}td.actions form{margin:0 4px 4px 0}
+.flash{padding:10px 12px;border-radius:8px;margin:0 0 16px;border:1px solid var(--line);background:var(--card)}.flash.err{border-color:var(--bad);color:var(--bad)}
+.code{font:600 15px ui-monospace,Menlo,Consolas,monospace;padding:12px;border:1px dashed var(--line);border-radius:8px;user-select:all;word-break:break-all;background:var(--bg)}
+.login{max-width:360px;margin:8vh auto}.login input{width:100%;margin:6px 0 12px}
+.pill{font-size:12px;padding:1px 7px;border-radius:999px;border:1px solid var(--line)}.pill.banned{color:var(--bad)}.pill.active{color:var(--ok)}
+.pager{display:flex;gap:12px;margin-top:10px}</style></head><body><main><div class="card login"><h1>Submarine sync</h1><p class="muted">Admin panel</p><div class="flash err">Wrong password.</div><form method="post" action="/sub/manage"><input type="hidden" name="do" value="login"><label for="pw">Admin password</label><input id="pw" type="password" name="password" autocomplete="current-password" autofocus required><button class="primary" type="submit">Sign in</button></form></div></main></body></html>
