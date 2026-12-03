@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run the PHP repo's end-to-end suites against this server, in Docker.
-#   scripts/parity.sh                 every suite
+#   scripts/parity.sh                 the default suites (admin-test is phase 2)
 #   scripts/parity.sh delta-test      one or more by name
 # The server's log is kept in target/parity/server.log.
 set -eu

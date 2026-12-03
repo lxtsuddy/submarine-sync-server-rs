@@ -70,8 +70,10 @@ config.example.toml  內容對應 config.example.php
   - SQL 逐字照抄 PHP，唯一的修改是 `SyncDelta` 的動態表名和欄位改用固定字串組成。讀取欄位值一律透過 `db.rs` 的輔助函式（`db::int`、`db::string` 等）：它們依欄位型別解碼 `INT UNSIGNED`、`BIGINT UNSIGNED`、`DECIMAL`（例如 `SUM()` 的結果）等型別，所以不必在 SQL 裡加 CAST。`DATETIME` 透過 sqlx 的 `chrono` 功能解碼。
   - 連線設定要跟 PDO 一致，sqlx 有四個預設值必須改掉：`found_rows(false)`（改到幾列的語意）、`pipes_as_concat(false)` 和 `no_engine_substitution(false)`（不能多加 sql_mode）、`timezone(None)`（session 時區沿用伺服器預設，`NOW()`、`FROM_UNIXTIME()` 才會跟 PHP 一樣）。另外：連線逾時 5 秒；連線後從 session 的 `sql_mode` 拿掉 `ANSI_QUOTES` 和 `ANSI`。
   - CLI 用只有一條連線的 pool（`max_connections(1)`），對應 PHP CLI 的單一連線，`GET_LOCK`/`RELEASE_LOCK` 才會在同一條連線上。
+  - 伺服器的 pool（第一期）：上限 32 條連線，借連線最多等 5 秒；等不到（`PoolTimedOut`）視同資料庫連不上，回 503 `db_unavailable`。要不要加一個設定 pool 大小的選項，留到第三期決定。
   - `SyncDelta` 照搬對 42S02（表不存在）的容忍。
 - **先回應，再做慢工作**（`sendJsonThenContinue`）：handler 先 `hold_until(account_mail_floor_ms)`，再把寄信工作 `tokio::spawn` 出去，然後回傳 response。spawn 出去的工作自己借 pool 連線，跑限速計數、寄信、audit，不受客戶端斷線影響。
+  - 這類回應，以及 `/keys/publish` 的通知回應，都帶 `Connection: close`：PHP 的 `sendJsonThenContinue` 會送這個 header，parity 測試也檢查它。這條取代先前「不要加 `Connection: close`」的說法。
 - **計時**：`hold_until` 用 `tokio::time::sleep_until`；`constant_time_jitter` 隨機等 80–220 ms；所有 bcrypt 運算（hash 和 verify）都放進 `spawn_blocking`。
 - **優雅關閉**：收到 SIGTERM 時停止接受新連線，等進行中的請求和已 spawn 的寄信工作完成再退出，上限 30 秒。
 
