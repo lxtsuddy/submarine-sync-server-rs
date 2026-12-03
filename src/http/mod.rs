@@ -1,5 +1,6 @@
 pub mod access_log;
 pub mod body;
+pub mod conn;
 pub mod pipeline;
 pub mod response;
 pub mod vars;

@@ -19,6 +19,8 @@ futures-util = "0.3"
 hex = "0.4.3"
 hmac = "0.13.0"
 http-body = "1"
+hyper = { version = "1.13", features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", features = ["server", "http1", "server-graceful", "tokio"] }
 indexmap = "2"
 multer = "3"
 rand = "0.10.4"
@@ -33,10 +35,8 @@ tokio = { version = "1.54.1", features = ["full"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 toml = "1.2.3"
-webpki-roots = "1.0.12"
-
-[dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }
+webpki-roots = "1.0.12"
 
 # PHP's argon2 hashes cost 64 MiB and 4 passes; unoptimised, one check takes seconds.
 [profile.dev.package.argon2]
