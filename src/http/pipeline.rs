@@ -200,8 +200,13 @@ async fn run(ctx: &mut Ctx, raw_path: &str) -> ApiResult {
     ctx.path = strip_api(&route);
     ctx.route = route;
 
-    // Phase 2: the admin panel (api.php:197-202), when admin.password_hash is set and
-    // rtrim(route, '/') equals admin.path. Until then it falls through to the routes.
+    // The admin panel, when it is switched on (api.php:197-202): matched on the route
+    // before the optional /api is taken off.
+    let admin = &ctx.cfg().admin;
+    let to_panel = !admin.password_hash.is_empty() && ctx.route.trim_end_matches('/') == admin.path;
+    if to_panel {
+        return crate::panel::handle(ctx).await;
+    }
 
     routes::dispatch(ctx).await
 }
