@@ -28,6 +28,8 @@ review findings made during the work, the controller's rulings, and the final wh
 | Admin panel multipart forms | Odd bodies (a part without a name, a broken boundary, non-UTF-8 names) parse the way `multer` reads them. | PHP's rfc1867 parser. |
 | Admin panel form values (urlencoded/multipart) | Bytes that aren't UTF-8 are replaced (lossy), e.g. a non-UTF-8 password byte or search text. | Keeps the raw bytes. |
 | Admin panel POST `Content-Type` | The media type is cut at `;` and trimmed. | Cut at the first `;`, `,` or space, untrimmed. |
+| Request line and header size | hyper's limits (about 400 KB of head). | Apache's LimitRequestLine / LimitRequestFieldSize 8190: 414 / 400. |
+| Access log %U path normalisation | %-decoded only. | Apache's r->uri also merges // and resolves ./.. segments. |
 | Connection whose request head times out | Closed, no log line. | Apache answers 408 and logs it. |
 | Kept-alive idle connection | Closed after 60 s (the head timeout). | `KeepAliveTimeout 5`, `MaxKeepAliveRequests 100`. |
 | Access log `%U` of a broken %-escape | Kept as it is. | Apache answers 400 before it gets that far. |

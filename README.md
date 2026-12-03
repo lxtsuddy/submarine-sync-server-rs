@@ -31,7 +31,7 @@ This is a Rust rewrite of the [PHP sync server](https://github.com/SinaXhpm/subm
 
 - **A Submarine version with the "Sync server" setting**, for example the 0.5 betas or newer.
 - **A machine to run it on**, one of:
-  - a Linux server, for example a small VPS with 512 MB of memory (1 GB if the image has to be built there): Debian or Ubuntu for the [one-command install](#install-on-a-server-with-one-command), or any 64-bit Linux that already has Docker;
+  - a Linux server, for example a small VPS with 1 GB of memory (`install.sh` warns below that; 2 GB or swap if the image has to be built there): Debian or Ubuntu for the [one-command install](#install-on-a-server-with-one-command), or any 64-bit Linux that already has Docker;
   - any machine with **Docker** and Compose, [set up by hand](#install-by-hand-with-docker);
   - a Linux machine with MariaDB 10.6+ or MySQL 8.0, to [run the program itself](#run-without-docker) (MySQL from 8.0.20 logs deprecation notes about `VALUES()` in the sync queries, which are harmless);
   - a [Kubernetes](#kubernetes) cluster.
@@ -264,7 +264,7 @@ The files are in `deploy/kubernetes`, for `kubectl apply -k`:
 - `overlays/with-mariadb/`: `base` and that MariaDB together.
 - `examples/ingress.yaml`: HTTPS with ingress-nginx and cert-manager.
 
-1. **The secrets.** Copy `secret.example.yaml` out of the repository, keep the copy private, and fill it in: the database password and MariaDB's root password (`openssl rand -hex 24`), the token pepper (`openssl rand -hex 32`), and the SMTP password and the admin panel's hash if you use them. For the hash, run `docker run --rm -it ghcr.io/lxtsuddy/submarine-sync-server-rs:1.0.0 submarine-sync-server admin hash-password` and take what is between its single quotes. Then:
+1. **The secrets.** Copy `secret.example.yaml` out of the repository, keep the copy private, and fill it in: the database password (`openssl rand -hex 24`), MariaDB's root password (only with `overlays/with-mariadb`), the token pepper (`openssl rand -hex 32`), and the SMTP password and the admin panel's hash if you use them. For the hash, run `docker run --rm -it ghcr.io/lxtsuddy/submarine-sync-server-rs:1.0.0 submarine-sync-server admin hash-password` and take what is between its single quotes. Then:
    ```sh
    kubectl create namespace submarine-sync
    kubectl apply -f ~/submarine-sync-secret.yaml      # your filled-in copy
@@ -288,7 +288,7 @@ The files are in `deploy/kubernetes`, for `kubectl apply -k`:
 
 **HTTPS.** `examples/ingress.yaml` is an Ingress for ingress-nginx with a Let's Encrypt certificate from cert-manager (a ClusterIssuer named `letsencrypt`): change the host name and apply it. Set `SUBMARINE_TRUSTED_PROXIES` to the addresses of the ingress controller's pods, for example the cluster's pod range (`10.244.0.0/16`), or every user shares the controller's rate limits. `admin check` (through `kubectl exec`, as above) lists the client addresses of the last hour. Another proxy in front must let request bodies of 6 MB through.
 
-**The web admin panel.** With the hash in the Secret, the panel is at `SUBMARINE_ADMIN_PATH` through the Ingress. To keep it off the internet, open it through `kubectl -n submarine-sync port-forward svc/submarine-sync-server 8080:8080` and `http://localhost:8080/admin` instead, with `SUBMARINE_ADMIN_ALLOW_HTTP_LOCAL` set to `"1"`: port-forward reaches the pod from 127.0.0.1, which the panel takes for a browser on the server itself. Not with a service mesh (Istio, Linkerd): its sidecar hands every request on from 127.0.0.1.
+**The web admin panel.** With the hash in the Secret, the panel is at `SUBMARINE_ADMIN_PATH` through the Ingress. The example Ingress serves every path, the panel's too, so with the panel on, choose an unguessable `SUBMARINE_ADMIN_PATH` (or leave the path off the Ingress); a port-forward alone doesn't hide it. To use the panel without the Ingress, open it through `kubectl -n submarine-sync port-forward svc/submarine-sync-server 8080:8080` and `http://localhost:8080/admin` (your path) instead, with `SUBMARINE_ADMIN_ALLOW_HTTP_LOCAL` set to `"1"`: port-forward reaches the pod from 127.0.0.1, which the panel takes for a browser on the server itself. Not with a service mesh (Istio, Linkerd): its sidecar hands every request on from 127.0.0.1.
 
 **More replicas** are fine: rate limits, panel sessions and locks are in the database. Scale up after the first rollout has made the tables: each pod's init container runs `migrate`, and nothing keeps two of them from making the tables at the same moment.
 
@@ -312,14 +312,15 @@ The database, `.env` and the backups are the same for both servers, so a server 
 
 ```sh
 sudo git -C /opt/submarine-sync remote set-url origin https://github.com/lxtsuddy/submarine-sync-server-rs.git
+sudo git -C /opt/submarine-sync fetch --prune --prune-tags --force origin
 sudo submarine-sync update v1.0.0
 ```
 
-`update` makes a backup first, then moves to this version and restarts. The PHP version's `update` builds the image on the machine (a few minutes, about 2 GB of memory or swap); after this, updates download it. Back to PHP: the same two commands with `https://github.com/SinaXhpm/submarine-sync-server.git` and its release.
+Both servers have release tags with the same names (`v1.0.0`), so the `fetch` has to replace the old tags with the new repository's; a plain `git fetch --tags` keeps the old ones, and `submarine-sync status` and `update` would then pick the PHP server's newest release and go back to it. `update` makes a backup first, then moves to this version and restarts; if the new version doesn't start, it goes back to the old one. The PHP version's `update` builds the image on the machine (a few minutes, about 2 GB of memory or swap); after this, updates download it. Run `sudo submarine-sync status` afterwards to see which version is running. Back to PHP: the same three commands with `https://github.com/SinaXhpm/submarine-sync-server.git` and its release.
 
-**By hand with Docker:** in the server's folder, `git remote set-url origin https://github.com/lxtsuddy/submarine-sync-server-rs.git`, `git fetch --tags`, `git checkout v1.0.0`, `docker compose pull`, `docker compose up -d`.
+**By hand with Docker:** in the server's folder, `git remote set-url origin https://github.com/lxtsuddy/submarine-sync-server-rs.git`, `git fetch --prune --prune-tags --force origin` (it replaces the PHP server's tags, which have the same names), `git checkout v1.0.0`, `docker compose pull`, `docker compose up -d`. Back to PHP: the same with the PHP repository's address and release (and `docker compose up -d --build`).
 
-**PHP hosting:** make a backup of the database (`mariadb-dump`), set up this server [without Docker](#run-without-docker) or with Docker, load the backup into its database, and copy the settings from `config.php` to `config.toml` (the same names, in TOML) or `.env`. Keep the token pepper, or every device has to sign in again.
+**PHP hosting:** make a backup of the database (`mariadb-dump`), set up this server [without Docker](#run-without-docker) or with Docker, load the backup into its database, and copy the settings from `config.php` to `config.toml` (the same names, in TOML) or `.env`. This server has no `mail` transport: `SUBMARINE_MAIL_TRANSPORT=mail` or `mail.transport = "mail"` makes it refuse to start, so set `off` or `smtp` first (the same goes for a Docker setup with that setting). Keep the token pepper, or every device has to sign in again.
 
 ## Settings
 

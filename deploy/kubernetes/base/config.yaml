@@ -33,6 +33,8 @@ data:
   SUBMARINE_SMTP_USER: ""
   SUBMARINE_SMTP_VERIFY_PEER: ""
   SUBMARINE_MAIL_PER_HOUR: ""
+  # The example Ingress serves every path, the panel's too: with the panel on,
+  # choose an unguessable path here (or leave it off the Ingress).
   SUBMARINE_ADMIN_PATH: /admin
   # 1: the panel over plain http for a connection from inside the pod, as
   # kubectl port-forward makes (README, "Kubernetes"). Leave it off with a

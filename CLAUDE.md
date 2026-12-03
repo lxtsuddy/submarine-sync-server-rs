@@ -29,7 +29,7 @@ Stack: axum + tokio + sqlx (MySQL), one binary with the subcommands `serve | mig
 
 The suites now run through `scripts/parity.sh` (see `tests/parity/README.md`). The script builds the runner image and a throwaway MariaDB, and runs the suites in `tests/parity/` (copies of the PHP ones, plus the harness) against the release binary. `scripts/parity.sh api-test delta-test` runs just those. The suites start and restart the server themselves.
 
-Each check prints `PASS`/`FAIL`, and each suite ends with `ALL PASS` or a count of failures. `json-shape-test.php` and `config-test.php` need no server and are Rust unit tests now. `tests/docker/e2e.sh` in the PHP repo builds and tests the Docker stack.
+Each check prints `PASS`/`FAIL`, and each suite ends with `ALL PASS` or a count of failures. `json-shape-test.php` and `config-test.php` need no server and are Rust unit tests now. The PHP repo's `tests/docker/e2e.sh` is the original of this repo's own `tests/docker/e2e.sh`, `ops-test.sh` and `tests/kubernetes/e2e.sh`, which build and test the Docker stack, the `submarine-sync` command and the Kubernetes manifests (see `tests/docker/README.md`).
 
 ## Request pipeline (see `src/api.php`, top to bottom)
 
@@ -63,7 +63,7 @@ Each check prints `PASS`/`FAIL`, and each suite ends with `ALL PASS` or a count 
 - `schema.sql` (MariaDB 10.6+/MySQL 8) is idempotent, and `bin/migrate.php` adds the ALTERs for old versions. Reuse both verbatim. The SQL is MariaDB-specific (`ON DUPLICATE KEY UPDATE … VALUES()`, `INSERT IGNORE`, `GET_LOCK`, `FORCE INDEX`, `LAST_INSERT_ID(expr)`).
 - Timestamps are `BIGINT` unix seconds, except `users.created_at`, which is `DATETIME`. It is written with `NOW()` and compared with `FROM_UNIXTIME(?)` (in cron). Keep that arithmetic in SQL so the DB session timezone stays consistent.
 - `bin/admin.php`: invite, reset-code, list, suspend, unsuspend, signout, delete, hash-password, check. `bin/cron.php [--loop]`: hourly cleanup under `GET_LOCK('submarine_cron')`. `bin/migrate.php [--wait=N]`. Account deletion goes through `Account::delete` everywhere.
-- Config (`src/lib/Config.php`) has three layers: defaults, then a config file (in PHP, `config.php`; for the Rust version see "Decided deviations" below), then `SUBMARINE_*` env. `Config::problems` defines the validation messages. The README's settings table and `docker-compose.yml` must stay in sync with it, and `tests/config-test.php` checks that they do.
+- Config (`src/lib/Config.php`) has three layers: defaults, then a config file (in PHP, `config.php`; for the Rust version see "Decided deviations" below), then `SUBMARINE_*` env. `Config::problems` defines the validation messages. The README's settings table and `docker-compose.yml` must stay in sync with it, and `tests/deploy_test.rs` checks that they do here (`tests/config-test.php` did in PHP).
 - Deployment (phase 3): `Dockerfile`, `docker-compose.yml`, `install.sh`, `submarine-sync`, `setup.sh` and `.env.example` are the PHP repo's files with only the edits in the phase 3 spec. Diff them against PHP when you change them. The image is `ghcr.io/lxtsuddy/submarine-sync-server-rs`; releases are in `docs/RELEASING.md`. `deploy/kubernetes` and `deploy/systemd/submarine-sync-server*` are this repo's own.
 
 ## Decided deviations from the PHP server

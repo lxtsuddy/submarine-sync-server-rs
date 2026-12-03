@@ -19,6 +19,11 @@ jobs:
         run: |
           want=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           [ "${GITHUB_REF_NAME#v}" = "$want" ] || { echo "Tag $GITHUB_REF_NAME, but Cargo.toml says $want" >&2; exit 1; }
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97"
+      - name: Versions in the compose file, kustomization and README agree
+        run: cargo test --test deploy_test
   e2e:
     needs: version
     runs-on: ubuntu-latest
