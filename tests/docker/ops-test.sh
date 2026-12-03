@@ -25,11 +25,16 @@ fail() { echo "FAIL $1"; fails=$((fails + 1)); }
 is() { if [ "$2" = "$3" ]; then pass "$1: $2"; else fail "$1: got '$2', expected '$3'"; fi; }
 
 IMG=localhost:1/submarine-ops:test
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 D=$WORK/srv
 cleanup() {
     if [ "${SUBMARINE_E2E_KEEP:-}" != "1" ]; then
-        docker compose -p submarine-ops down -v --remove-orphans >/dev/null 2>&1
+        # By compose's label, not "compose down": that needs the project's
+        # .env, which a failure before setup.sh (or after it, in $D) may not have.
+        L=label=com.docker.compose.project=submarine-ops
+        docker ps -aq --filter "$L" | xargs -r docker rm -f >/dev/null 2>&1
+        docker volume ls -q --filter "$L" | xargs -r docker volume rm >/dev/null 2>&1
+        docker network ls -q --filter "$L" | xargs -r docker network rm >/dev/null 2>&1
         docker rmi -f "$IMG" >/dev/null 2>&1
         rm -rf "$WORK"
     fi
@@ -111,6 +116,7 @@ echo "---- uninstall --purge"
 ss ./submarine-sync uninstall --purge --yes --no-backup >/dev/null 2>&1
 is "uninstall --purge" "$?" 0
 is "no containers left" "$(docker ps -aq --filter label=com.docker.compose.project=submarine-ops | wc -l | tr -d ' ')" 0
+is "no volumes left" "$(docker volume ls -q --filter label=com.docker.compose.project=submarine-ops | wc -l | tr -d ' ')" 0
 is "the folder is gone" "$([ -e "$D" ] && echo there || echo gone)" gone
 
 echo
