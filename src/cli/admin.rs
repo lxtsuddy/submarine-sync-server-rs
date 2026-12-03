@@ -21,10 +21,12 @@ const USAGE: &str = r#"Usage: submarine-sync-server admin <command> [arguments]
 "#;
 
 /// What stops a command: PHP's `fail()` (and the InvalidArgumentExceptions that go through it),
-/// or a database error (an uncaught exception there).
+/// a database error (an uncaught exception there), or a check of this port's own that
+/// cannot hold (exit 255 too).
 enum Stop {
     Fail(String),
     Db(sqlx::Error),
+    Internal(&'static str),
 }
 
 impl From<sqlx::Error> for Stop {
@@ -124,7 +126,7 @@ pub async fn run(args: &[String]) -> i32 {
         out(&format!("SUBMARINE_ADMIN_PASSWORD_HASH='{hash}'"));
         out("");
         out(&format!(
-            "or in config.toml:  [admin] password_hash = '{hash}'"
+            "or in config.toml:  admin.password_hash = '{hash}'"
         ));
         return 0;
     }
@@ -158,7 +160,11 @@ pub async fn run(args: &[String]) -> i32 {
             1
         }
         Err(Stop::Db(e)) => {
-            eprintln!("PHP Fatal error:  Uncaught PDOException: {e}");
+            eprintln!("Database error: {e}");
+            255
+        }
+        Err(Stop::Internal(msg)) => {
+            eprintln!("{msg}");
             255
         }
     };
@@ -625,9 +631,9 @@ impl Admin<'_> {
             .fetch_optional(&mut *tx)
             .await?;
         let Some(row) = row else {
-            return Err(Stop::Db(sqlx::Error::Protocol(
-                "invite: the account row is not there after its insert".into(),
-            )));
+            return Err(Stop::Internal(
+                "invite: the account row is not there after its insert",
+            ));
         };
         let status = db::string(&row, 1);
         if status == "active" {
