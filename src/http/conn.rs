@@ -53,9 +53,15 @@ pub async fn serve(
             _ = stop.cancelled() => break,
             r = listener.accept() => match r {
                 Ok(x) => x,
-                // Out of file descriptors and the like: wait, as axum::serve does.
+                // A peer that went away before we accepted it: just try the next one.
+                Err(e) if is_connection_error(&e) => continue,
+                // Out of file descriptors and the like: wait a second (as axum::serve does),
+                // but not past a stop.
                 Err(_) => {
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    tokio::select! {
+                        _ = stop.cancelled() => break,
+                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                    }
                     continue;
                 }
             },
@@ -80,11 +86,21 @@ pub async fn serve(
     deadline
 }
 
-/// A request body that fails when the client sends nothing more for `idle`.
+fn is_connection_error(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{ConnectionAborted, ConnectionRefused, ConnectionReset};
+    matches!(
+        e.kind(),
+        ConnectionRefused | ConnectionAborted | ConnectionReset
+    )
+}
+
+/// A request body that fails when the client sends nothing more for `idle`. The clock starts
+/// at the first read, not when the request arrives: the server's own work before the handler
+/// reads the body (rate limits, auth, waiting for a pooled connection) is not client silence.
 struct IdleTimeout<B> {
     inner: B,
     idle: Duration,
-    sleep: Pin<Box<Sleep>>,
+    sleep: Option<Pin<Box<Sleep>>>,
 }
 
 impl<B> IdleTimeout<B> {
@@ -92,7 +108,7 @@ impl<B> IdleTimeout<B> {
         IdleTimeout {
             inner,
             idle,
-            sleep: Box::pin(tokio::time::sleep(idle)),
+            sleep: None,
         }
     }
 }
@@ -123,11 +139,16 @@ where
         let this = self.get_mut();
         match Pin::new(&mut this.inner).poll_frame(cx) {
             Poll::Ready(r) => {
-                let next = Instant::now() + this.idle;
-                this.sleep.as_mut().reset(next);
+                // Re-armed from the next read.
+                this.sleep = None;
                 Poll::Ready(r.map(|f| f.map_err(Into::into)))
             }
-            Poll::Pending => match this.sleep.as_mut().poll(cx) {
+            Poll::Pending => match this
+                .sleep
+                .get_or_insert_with(|| Box::pin(tokio::time::sleep(this.idle)))
+                .as_mut()
+                .poll(cx)
+            {
                 Poll::Ready(()) => Poll::Ready(Some(Err(Box::new(BodyTimedOut)))),
                 Poll::Pending => Poll::Pending,
             },

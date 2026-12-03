@@ -34,6 +34,17 @@ fn app() -> Router {
             }),
         )
         .route(
+            "/late",
+            post(|body: Body| async move {
+                // Server-side work (auth, rate limits, pool waits) before the body is read.
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                match axum::body::to_bytes(body, 1 << 20).await {
+                    Ok(b) => (axum::http::StatusCode::OK, b.len().to_string()),
+                    Err(_) => (axum::http::StatusCode::BAD_REQUEST, "timed out".to_string()),
+                }
+            }),
+        )
+        .route(
             "/slow",
             get(|| async {
                 tokio::time::sleep(Duration::from_millis(300)).await;
@@ -151,6 +162,27 @@ async fn a_slow_but_steady_body_is_fine() {
         tokio::time::sleep(Duration::from_millis(300)).await;
         s.write_all(b).await.unwrap();
     }
+    let out = read_to_close(&mut s, Duration::from_secs(3))
+        .await
+        .expect("closed");
+    let text = String::from_utf8_lossy(&out);
+    assert!(text.starts_with("HTTP/1.1 200 OK"), "{text}");
+    assert!(text.ends_with("\r\n\r\n4"), "{text}");
+}
+
+/// The idle timer counts the client's silence, not the server's own time before it reads.
+#[tokio::test]
+async fn server_time_before_the_first_body_read_is_not_client_silence() {
+    let (addr, _stop, _h) = start(app()).await;
+    let mut s = send(
+        addr,
+        b"POST /late HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 4\r\n\r\n",
+    )
+    .await;
+    // The handler starts reading at 800 ms (over body_idle) and finds nothing yet; the body
+    // arrives 200 ms into its wait. Only the time since that first read counts.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    s.write_all(b"abcd").await.unwrap();
     let out = read_to_close(&mut s, Duration::from_secs(3))
         .await
         .expect("closed");
