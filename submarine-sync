@@ -578,12 +578,15 @@ cmd_update() {
         warn "The new version didn't start. Going back to $cur_name."
         dc logs --no-color --tail=30 app >&2 || true
         g checkout --quiet --detach "$cur"
-        image_get && dc up -d --remove-orphans && wait_healthy 240 \
+        # The old image is still local; fetch or build it only if it isn't.
+        { { dc up -d --remove-orphans && wait_healthy 240; } \
+            || { image_get && dc up -d --remove-orphans && wait_healthy 240; }; } \
             && die "Back on $cur_name; the update didn't happen. A backup from before it: $safety" \
             || die "The old version didn't start again either. The backup from before the update: $safety (submarine-sync restore)."
     fi
-    # The image the update replaced (only this server's, by its label).
-    docker image prune -f --filter "label=org.opencontainers.image.source=https://github.com/lxtsuddy/submarine-sync-server-rs" >/dev/null 2>&1 || true
+    # The images the update replaced (only this server's, by its label). Each
+    # version has its own tag, so -a is needed; images a container uses stay.
+    docker image prune -af --filter "label=org.opencontainers.image.source=https://github.com/lxtsuddy/submarine-sync-server-rs" >/dev/null 2>&1 || true
     info "Now on $(version_name). The backup from before: $safety"
     wait_https || true
 }
