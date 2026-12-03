@@ -1,0 +1,35 @@
+# Submarine sync server — the hourly clean-up (expired sign-ins and codes, old
+# logs), without Docker. Started by submarine-sync-server-cron.timer; run one
+# by hand: systemctl start submarine-sync-server-cron
+
+[Unit]
+Description=Submarine sync server clean-up
+After=network-online.target mariadb.service mysql.service
+
+[Service]
+Type=oneshot
+User=submarine-sync
+Group=submarine-sync
+Environment=SUBMARINE_CONFIG_FILE=/etc/submarine-sync-server/config.toml
+ExecStart=/usr/local/bin/submarine-sync-server cron
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077

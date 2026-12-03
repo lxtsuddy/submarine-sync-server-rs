@@ -1,0 +1,48 @@
+# Submarine sync server — the server, without Docker (README: Run without
+# Docker). Put it in /etc/systemd/system with submarine-sync-server-cron.service
+# and submarine-sync-server-cron.timer, then:
+#   systemctl enable --now submarine-sync-server submarine-sync-server-cron.timer
+# Its access log and errors go to the journal: journalctl -u submarine-sync-server
+
+[Unit]
+Description=Submarine sync server
+Wants=network-online.target
+After=network-online.target mariadb.service mysql.service
+
+[Service]
+Type=exec
+User=submarine-sync
+Group=submarine-sync
+Environment=SUBMARINE_CONFIG_FILE=/etc/submarine-sync-server/config.toml
+# Makes or updates the tables first, waiting up to 90 s for the database.
+ExecStartPre=/usr/local/bin/submarine-sync-server migrate --wait=90
+ExecStart=/usr/local/bin/submarine-sync-server serve
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=120
+# serve finishes the requests in flight for up to 30 s after SIGTERM.
+TimeoutStopSec=35
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

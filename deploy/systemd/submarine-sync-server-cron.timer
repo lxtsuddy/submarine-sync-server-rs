@@ -1,0 +1,13 @@
+# Submarine sync server — the clean-up once an hour. An hour the machine was
+# off is made up for when it starts (Persistent).
+
+[Unit]
+Description=Hourly Submarine sync server clean-up
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
