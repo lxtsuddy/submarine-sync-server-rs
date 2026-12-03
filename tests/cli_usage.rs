@@ -45,10 +45,11 @@ fn cron_loop_ends_on_sigterm_between_passes() {
         if let Some(s) = child.try_wait().unwrap() {
             break s;
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "still running 5 s after SIGTERM"
-        );
+        if std::time::Instant::now() >= deadline {
+            // Do not leave the child loop running after a failed check.
+            let _ = child.kill();
+            panic!("still running 5 s after SIGTERM");
+        }
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
     assert_eq!(status.code(), Some(0), "{status:?}");

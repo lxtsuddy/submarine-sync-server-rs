@@ -9,11 +9,17 @@ pub async fn run(args: &[String]) -> i32 {
     if !looping {
         return pass().await;
     }
-    // In a container this is PID 1, which nothing ends on SIGTERM by default. It is taken
-    // here, and the loop ends between passes; one that arrives during a pass ends it after.
-    let mut term = match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-        Ok(s) => s,
-        Err(e) => {
+    // In a container this is PID 1, which nothing ends on SIGTERM by default. SIGTERM and
+    // SIGINT are both taken here before the first pass, and both end the loop between passes;
+    // one that arrives during a pass ends it after. Each stream buffers its signal until the
+    // select reads it.
+    use tokio::signal::unix::{SignalKind, signal};
+    let (mut term, mut int) = match (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    ) {
+        (Ok(t), Ok(i)) => (t, i),
+        (Err(e), _) | (_, Err(e)) => {
             eprintln!("[cron] {e}");
             return 1;
         }
@@ -23,7 +29,7 @@ pub async fn run(args: &[String]) -> i32 {
         tokio::select! {
             _ = tokio::time::sleep(std::time::Duration::from_secs(3600)) => {}
             _ = term.recv() => return 0,
-            _ = tokio::signal::ctrl_c() => return 0,
+            _ = int.recv() => return 0,
         }
     }
 }
