@@ -19,7 +19,7 @@ Stack: axum + tokio + sqlx (MySQL), one binary with the subcommands `serve | mig
 - `cargo build`, `cargo test`, `cargo test --lib <module>` (for example `cargo test --lib util`).
 - `eval "$(scripts/dev-db.sh)"` starts (or reuses) a MariaDB container and exports `SUBMARINE_TEST_DB_URL`. Run it before `cargo test`, or the DB integration tests skip themselves.
 - `scripts/parity.sh [suite ...]` builds the release binary and runs the PHP suites against it in Docker. With no arguments it runs the default suite list (nine suites, `admin-test` included) and ends with `ALL SUITES PASS`. The server log is in `target/parity/server.log`.
-- `src/panel/testdata/make.sh` regenerates the admin panel's golden pages from the PHP panel's own code (needs the parity runner image). They are the oracle for the panel's HTML: never edit them by hand.
+- `src/panel/testdata/make.sh` (in this repo) regenerates the admin panel's golden pages from the PHP panel's own code (needs the parity runner image). They are the oracle for the panel's HTML: never edit them by hand.
 - `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` must both be clean.
 
 ## Running the reference suites (parity oracle)

@@ -93,7 +93,7 @@ The Rust server refuses to start on bad settings, where PHP answered every reque
 ### 4. In-process PHP checks moved to Rust
 
 These called `Submarine\Lib` functions in the test process, so they tested PHP, not the server. Their cases are Rust
-unit tests now (Tasks 3, 4, 6; Task 10 for the dummy hash).
+unit tests now (phase 1 plan Tasks 3, 4, 6; Task 10 for the dummy hash). The `admin-test` `dockerGateway` case was ported in phase 2 (plan Task 2).
 
 - `api-test.php`: the `validEmail` loop (PHP lines 219-225, with its comment; the HTTP check after it stays); the
   whole "client IP: REMOTE_ADDR unless a trusted proxy says otherwise" section (434-466: the `$ipCase` closure, its

@@ -243,7 +243,7 @@ Set-Cookie: submarine_admin=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-
 
 ### 回應
 
-- `Reply.body` 改成 `enum Body { Json(Value), Html(String), Empty }`。
+- `Reply.body` 改成 `enum Payload { Json(Value), Html { text, nonce, https } }`。redirect 是 `text` 為空的 `Html`。
 - `render()` 依 body 種類套用不同的 header 組。
   - **JSON**：維持現狀。
   - **HTML 與面板的 redirect**：

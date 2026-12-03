@@ -1,5 +1,5 @@
 <?php
-// The admin command line (the panel is phase 2: admin-test.php).
+// The admin command line (the panel is admin-test.php).
 //   php tests/parity/admin-cli-test.php
 declare(strict_types=1);
 require __DIR__ . '/lib.php';

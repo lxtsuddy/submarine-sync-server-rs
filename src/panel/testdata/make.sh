@@ -4,6 +4,9 @@
 #   src/panel/testdata/make.sh [PHP repo]     (needs docker and the parity runner image)
 set -eu
 php_repo=${1:-/home/suddy/submarine-sync-server}
+rev=$(git -C "$php_repo" rev-parse HEAD 2>/dev/null) || rev=
+case $rev in 8fcd6f5*) ;; *) echo "make.sh: $php_repo is not at 8fcd6f5 (got '${rev:-no git repo}')" >&2; exit 1 ;; esac
+git -C "$php_repo" diff --quiet HEAD -- src/admin-panel.php || { echo "make.sh: $php_repo/src/admin-panel.php has local changes" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 panel=$php_repo/src/admin-panel.php
 gen=$(mktemp)

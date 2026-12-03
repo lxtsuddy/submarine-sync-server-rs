@@ -10,6 +10,9 @@ review findings made during the work, the controller's rulings, and the final wh
   PHP and needs a spec change.
 - `config-test.php`'s checks against the README and `docker-compose.yml` were left out of phase 1. Bring them back
   alongside the README and compose work.
+- `util::tests::the_gateway_rule_is_only_for_the_docker_image` fails if `cargo test` runs with
+  `SUBMARINE_IN_DOCKER=1` set (for example inside the image). Keep tests out of that environment or make the test
+  tolerate it.
 
 ## Known small differences from PHP
 
@@ -34,6 +37,8 @@ review findings made during the work, the controller's rulings, and the final wh
 | `/shares/create` retry | A failed ROLLBACK after 40001/1020 is ignored and the retry proceeds. | Surfaces the error. |
 | Admin panel DB error | A `Set-Cookie` the panel had set before the error is not sent. | `setcookie()` already happened, so the 500/503 JSON carries it. |
 | Admin panel multipart forms | Odd bodies (a part without a name, a broken boundary, non-UTF-8 names) parse the way `multer` reads them. | PHP's rfc1867 parser. |
+| Admin panel form values (urlencoded/multipart) | Bytes that aren't UTF-8 are replaced (lossy), e.g. a non-UTF-8 password byte or search text. | Keeps the raw bytes. |
+| Admin panel POST `Content-Type` | The media type is cut at `;` and trimmed. | Cut at the first `;`, `,` or space, untrimmed. |
 
 ## Code tidy-ups
 
@@ -44,6 +49,8 @@ review findings made during the work, the controller's rulings, and the final wh
 - The after-job closures in the auth routes clone more than they need to.
 - Row helpers turn decode errors into 0, `""` or None silently.
 - `Caller` lacks `Debug` and `Clone`.
+- `admin::{Found, Code, Listed, Totals}` don't derive `Debug`.
+- `panel::uncaught` has two identical arms (`Invalid`, `Internal`) that could be one.
 
 ## Tests
 
