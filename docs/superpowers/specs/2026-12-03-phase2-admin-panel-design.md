@@ -43,10 +43,10 @@ src/panel/
   session.rs            cookie 名稱與路徑、pw_tag、讀取／續期／刪除 session、Set-Cookie 字串
 src/http/vars.rs        PHP 的 $_GET / $_POST / $_COOKIE
 src/http/response.rs    Reply 的 body 改成 enum；HTML 的 header 組；Set-Cookie 可以有多行
-src/http/pipeline.rs    面板分支；Ctx::read_form()
+src/http/pipeline.rs    面板分支；Ctx::read_post()
 src/util.rs             docker_gateway()、gateway_from_route()
 src/auth.rs             password_verify 依前綴分流到 bcrypt 或 argon2
-src/php.rs              urlencode()、http_build_query()、number_format()（整數）、strtolower()（只轉 ASCII）
+src/php.rs              urlencode()、http_build_query()、number_format()（整數）、ctype_digit()
 ```
 
 依賴方向：`panel` 用 `admin`、`http::vars`、`util`、`auth`、`rate_limit`、`audit`；`cli::admin` 用 `admin`；`admin` 不依賴 HTTP，也不依賴 CLI。
@@ -77,7 +77,7 @@ src/php.rs              urlencode()、http_build_query()、number_format()（整
 
 ### 讀取請求變數
 
-**`Ctx::read_form()`**：取出原始 body，**不套用** `read_json` 的規則（Content-Type 415、Content-Encoding、JSON 形狀檢查都不適用）。只做這幾件事：
+**`Ctx::read_post()`**：取出原始 body，**不套用** `read_json` 的規則（Content-Type 415、Content-Encoding、JSON 形狀檢查都不適用）。只做這幾件事：
 - method 不是 POST：沒有欄位；
 - body 超過 6 MB（6 × 1024 × 1024）：沒有欄位；
 - 依 Content-Type 的 media type（不分大小寫，去掉參數）分流：
@@ -95,7 +95,7 @@ src/php.rs              urlencode()、http_build_query()、number_format()（整
 - 同名時：GET 和 POST 後面的覆蓋前面的，COOKIE 保留第一個。
 - 編碼：
   - urlencoded 的名稱和值都用 `+` 加百分比編碼解碼；
-  - COOKIE 以 `;` 分隔，去掉頭尾空白，以第一個 `=` 分開名稱和值，值做 urldecode；
+  - COOKIE 以 `;` 分隔，去掉名稱前面的空白，以第一個 `=` 分開名稱和值；名稱不解碼，值做 rawurldecode（`+` 不轉成空白）；
   - multipart 的欄位值保持原樣，有 `filename` 的部分略過（那會進 `$_FILES`）。
 - 每個來源只保留前 1000 個變數（`max_input_vars`）。
 - 非 UTF-8 的位元組用 lossy 轉換。
