@@ -117,10 +117,10 @@ exec "$@"
 | `%a` | TCP 連線對方的 IP，不帶 port。IPv4-mapped IPv6（`::ffff:1.2.3.4`）還原成 `1.2.3.4`，跟 Apache 一樣。不經過 trusted proxy 解析，所以在 Caddy 後面看到的是 Caddy 的位址（跟 PHP 映像相同）。 |
 | `%t` | `[03/Dec/2026:14:25:00 +0000]`，用 UTC。 |
 | `%m` | method。 |
-| `%U` | 路徑，不含 query string。照 Apache 的做法：先百分比解碼，再用 `ap_escape_uri` 的規則重新編碼（控制字元、空白、`"`、非 ASCII 等變成 `%XX`），所以 log 行裡不會出現換行或引號。 |
+| `%U` | 路徑，不含 query string。照 Apache 2.4 的 `log_request_uri`：先百分比解碼（`r->uri`），再套 `ap_escape_logitem`：`\b` `\n` `\r` `\t` `\v` 寫成反斜線加字母，`\` 和 `"` 前面加反斜線，其他控制字元、0x7f 和 0x80 以上的位元組寫成 `\xhh`（小寫十六進位），可印出的 ASCII（含空白）照原樣。所以 log 行裡不會出現換行，也不會有沒跳脫的引號。`%m`、`%H` 也套同樣的跳脫。 |
 | `%H` | `HTTP/1.1` 或 `HTTP/1.0`。 |
 | `%>s` | 最終狀態碼。 |
-| `%B` | 送出的 response body 位元組數（gzip 後的大小），沒有 body 就寫 `0`。 |
+| `%B` | 送出的 response body 位元組數（gzip 後的大小），沒有 body 就寫 `0`（Apache 的 `log_bytes_sent`）。 |
 | `%D` | 從收到請求到 body 送完或被 drop 的微秒數，後面接著字面上的 `us`。 |
 
 實作：在 router 最外層包一個 layer（在全域限速和路由之前），記下開始時間、method、路徑、版本、對方位址，把 response body 包成會計數的 body，在 body 結束或被 drop 時印出那一行。一行用一次 `write_all` 寫進鎖住的 stdout。所以所有回應都會記到：429、`no_route` 的 404、面板的 HTML、503。
@@ -136,7 +136,7 @@ header 逾時斷掉的連線不會產生請求，所以不會記；Apache 這時
 
 ### 測試
 
-- 單元測試：log 行的格式（`%a` 的 IPv4-mapped 還原、`%t`、`%U` 的解碼和重新編碼（`%0A`、`%22`、空白）、不出現 query string、`%B` 為 0、`HTTP/1.0`）。
+- 單元測試：log 行的格式（`%a` 的 IPv4-mapped 還原、`%t`、`%U` 的解碼和跳脫（`%0A` → `\n`、`%22` → `\"`、`%C3%A9` → `\xc3\xa9`、空白原樣）、不出現 query string、`%B` 為 0、`HTTP/1.0`）。
 - 整合測試（不需要 DB 的 route，例如 `/health` 和 `no_route`）：注入 1 秒的逾時；只送一半 header 的連線會被關掉；送完一個完整請求後在同一條連線上閒置，連線會被關掉（確認 hyper 的 `header_read_timeout` 真的涵蓋 keep-alive 閒置；不涵蓋的話，要自己在連線外面加閒置逾時）；body 送一半後停住，連線會被關掉；正常請求的 access log 那一行有正確的狀態碼和位元組數。
 - parity harness 把 server 的 stdout 和 stderr 都寫進 `target/parity/server.log`（`lib.php:115`），access log 也會在裡面。驗收用的 `grep -E '[0-9a-f]{48}' target/parity/server.log` 還是要沒有輸出，這同時驗證 access log 沒有寫進 token。
 
@@ -287,7 +287,10 @@ PHP 版沒有這部分。但這次 `submarine-sync` 有實質修改，所以補�
   - `kubectl port-forward svc/submarine-sync-server 18082:8080` 之後跑 `smoke-test.php`（在 runner 容器裡，`--network host`，掛 kubeconfig 和 kubectl）。`SUBMARINE_TEST_ADMIN_CMD="kubectl -n submarine-sync exec -i deploy/submarine-sync-server -- submarine-sync-server admin"`；
   - `kubectl create job --from=cronjob/submarine-sync-server-cron` 跑完成功，log 有 `expired sign-ins`；
   - 容器的 uid 是 33，根目錄是唯讀；
-  - 面板開著（測試用 Secret 有 hash）但 `SUBMARINE_ADMIN_ALLOW_HTTP_LOCAL` 沒開：經 port-forward 用 plain http 打面板會被拒絕（`HTTPS needed`），確認 gateway 規則在 k8s 裡沒生效。
+  - 面板開著（測試用 Secret 有 hash），測試 overlay 把 `SUBMARINE_ADMIN_ALLOW_HTTP_LOCAL` 設成 `1`：
+    - 容器裡 `SUBMARINE_IN_DOCKER` 是空的（`kubectl exec … printenv SUBMARINE_IN_DOCKER` 印出空行），gateway 規則不生效；
+    - 另一個 pod 帶 `Host: localhost` 連 Service 的 `/admin`：403（不是本機）；
+    - 經 `kubectl port-forward` 用 plain http 打 `http://127.0.0.1:18082/admin`：看到登入頁（port-forward 的連線在 pod 裡來自 127.0.0.1，算本機）。README 的 Kubernetes 一節用這個方式開面板，並提醒：有 service mesh（sidecar 從 127.0.0.1 轉進來）時不要開 `SUBMARINE_ADMIN_ALLOW_HTTP_LOCAL`。
 - 結束時刪掉叢集（`SUBMARINE_E2E_KEEP=1` 可以保留）。結尾 `ALL PASS` 或「N FAILED」。
 
 ### E. 驗收
