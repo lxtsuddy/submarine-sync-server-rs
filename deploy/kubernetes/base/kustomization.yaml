@@ -1,0 +1,15 @@
+# Submarine sync server on Kubernetes, with a database of your own (an
+# external MariaDB 10.6+ or MySQL 8). For a MariaDB in the cluster too, apply
+# overlays/with-mariadb instead. See README, "Kubernetes".
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: submarine-sync
+resources:
+  - namespace.yaml
+  - config.yaml
+  - deployment.yaml
+  - service.yaml
+  - cronjob.yaml
+images:
+  - name: ghcr.io/lxtsuddy/submarine-sync-server-rs
+    newTag: "1.0.0"

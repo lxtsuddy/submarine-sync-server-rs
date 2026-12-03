@@ -1,0 +1,18 @@
+# For tests/kubernetes/e2e.sh: overlays/with-mariadb with the image built
+# here, and the panel's plain http for connections from inside the pod on.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../deploy/kubernetes/overlays/with-mariadb
+images:
+  - name: ghcr.io/lxtsuddy/submarine-sync-server-rs
+    newName: submarine-sync-server
+    newTag: e2e
+patches:
+  - target:
+      kind: ConfigMap
+      name: submarine-sync-config
+    patch: |-
+      - op: replace
+        path: /data/SUBMARINE_ADMIN_ALLOW_HTTP_LOCAL
+        value: "1"

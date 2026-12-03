@@ -1,0 +1,10 @@
+# The server and a MariaDB of its own (components/mariadb), in the namespace
+# submarine-sync. Make the Secret first (secret.example.yaml), then:
+#   kubectl apply -k deploy/kubernetes/overlays/with-mariadb
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: submarine-sync
+resources:
+  - ../../base
+components:
+  - ../../components/mariadb

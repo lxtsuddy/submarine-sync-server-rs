@@ -1,0 +1,104 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: submarine-sync-server
+  labels:
+    app.kubernetes.io/name: submarine-sync-server
+spec:
+  # More replicas work: rate limits, sessions and locks are in the database.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: submarine-sync-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: submarine-sync-server
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 33
+        runAsGroup: 33
+        seccompProfile:
+          type: RuntimeDefault
+      # serve finishes the requests in flight for up to 30 s after SIGTERM.
+      terminationGracePeriodSeconds: 35
+      initContainers:
+        # Makes or updates the tables, waiting up to 90 s for the database.
+        - name: migrate
+          image: ghcr.io/lxtsuddy/submarine-sync-server-rs
+          command: ["submarine-sync-server", "migrate", "--wait=90"]
+          envFrom:
+            - configMapRef:
+                name: submarine-sync-config
+          env:
+            - name: SUBMARINE_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_DB_PASSWORD}
+            - name: SUBMARINE_TOKEN_PEPPER
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_TOKEN_PEPPER}
+            - name: SUBMARINE_SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_SMTP_PASSWORD, optional: true}
+            - name: SUBMARINE_ADMIN_PASSWORD_HASH
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_ADMIN_PASSWORD_HASH, optional: true}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      containers:
+        - name: app
+          image: ghcr.io/lxtsuddy/submarine-sync-server-rs
+          command: ["submarine-sync-server", "serve"]
+          ports:
+            - {name: http, containerPort: 8080}
+          envFrom:
+            - configMapRef:
+                name: submarine-sync-config
+          env:
+            # The image's "the Docker gateway is this machine" rule for the
+            # admin panel is for Docker only: here traffic from the node can
+            # come from the pod's gateway too.
+            - name: SUBMARINE_IN_DOCKER
+              value: ""
+            - name: SUBMARINE_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_DB_PASSWORD}
+            - name: SUBMARINE_TOKEN_PEPPER
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_TOKEN_PEPPER}
+            - name: SUBMARINE_SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_SMTP_PASSWORD, optional: true}
+            - name: SUBMARINE_ADMIN_PASSWORD_HASH
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_ADMIN_PASSWORD_HASH, optional: true}
+          # Under SUBMARINE_BASE_PATH when you set one: <base path>/health.
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          # Only whether it listens: a database that is down makes /health fail,
+          # and restarting the server doesn't help that.
+          livenessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,58 @@
+# The clean-up once an hour (expired sign-ins and codes, old logs). One run
+# at a time; GET_LOCK in the database keeps it so across clusters too.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: submarine-sync-server-cron
+  labels:
+    app.kubernetes.io/name: submarine-sync-server-cron
+spec:
+  schedule: "7 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: submarine-sync-server-cron
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 33
+            runAsGroup: 33
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: cron
+              image: ghcr.io/lxtsuddy/submarine-sync-server-rs
+              command: ["submarine-sync-server", "cron"]
+              envFrom:
+                - configMapRef:
+                    name: submarine-sync-config
+              env:
+                - name: SUBMARINE_DB_PASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_DB_PASSWORD}
+                - name: SUBMARINE_TOKEN_PEPPER
+                  valueFrom:
+                    secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_TOKEN_PEPPER}
+                - name: SUBMARINE_SMTP_PASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_SMTP_PASSWORD, optional: true}
+                - name: SUBMARINE_ADMIN_PASSWORD_HASH
+                  valueFrom:
+                    secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_ADMIN_PASSWORD_HASH, optional: true}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tmp
+              emptyDir: {}

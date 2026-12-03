@@ -1,0 +1,15 @@
+# A MariaDB in the cluster, as docker-compose.yml has one: a single replica
+# with a 5 GiB volume. Its passwords come from submarine-sync-secrets.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - statefulset.yaml
+  - service.yaml
+patches:
+  - target:
+      kind: ConfigMap
+      name: submarine-sync-config
+    patch: |-
+      - op: replace
+        path: /data/SUBMARINE_DB_HOST
+        value: mariadb

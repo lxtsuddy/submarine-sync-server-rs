@@ -1,0 +1,45 @@
+# The settings that aren't secret (README, "Settings"). Empty: the server's
+# default. The secret ones are in the Secret submarine-sync-secrets
+# (secret.example.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: submarine-sync-config
+data:
+  # Your database. overlays/with-mariadb points this at the cluster's own.
+  SUBMARINE_DB_HOST: ""
+  SUBMARINE_DB_PORT: "3306"
+  SUBMARINE_DB_NAME: submarine
+  SUBMARINE_DB_USER: submarine
+  # invite: people you invite; open: anyone, with a code by mail (needs mail).
+  SUBMARINE_SIGNUP: invite
+  SUBMARINE_MAX_ACCOUNTS: "0"
+  SUBMARINE_BASE_PATH: ""
+  SUBMARINE_TOKEN_TTL_DAYS: ""
+  # The proxies in front (your ingress controller's pods), as IP addresses or
+  # CIDR ranges, e.g. the cluster's pod range 10.244.0.0/16. Empty: nobody is
+  # believed about the client's address, and every user shares the
+  # controller's rate limits.
+  SUBMARINE_TRUSTED_PROXIES: ""
+  SUBMARINE_CLIENT_IP_HEADER: X-Forwarded-For
+  SUBMARINE_KEYS_NEED_PASSWORD: ""
+  # off or smtp
+  SUBMARINE_MAIL_TRANSPORT: "off"
+  SUBMARINE_MAIL_FROM: ""
+  SUBMARINE_MAIL_FROM_NAME: Submarine sync
+  SUBMARINE_SMTP_HOST: ""
+  SUBMARINE_SMTP_PORT: "587"
+  SUBMARINE_SMTP_SECURITY: starttls
+  SUBMARINE_SMTP_USER: ""
+  SUBMARINE_SMTP_VERIFY_PEER: ""
+  SUBMARINE_MAIL_PER_HOUR: ""
+  SUBMARINE_ADMIN_PATH: /admin
+  # 1: the panel over plain http for a connection from inside the pod, as
+  # kubectl port-forward makes (README, "Kubernetes"). Leave it off with a
+  # service mesh, whose sidecar hands every request on from 127.0.0.1.
+  SUBMARINE_ADMIN_ALLOW_HTTP_LOCAL: ""
+  SUBMARINE_QUOTA_MB: "5"
+  SUBMARINE_QUOTA_RECORDS: ""
+  SUBMARINE_QUOTA_PROFILES: ""
+  SUBMARINE_QUOTA_SHARES: ""
+  SUBMARINE_LOGIN_FLOOR_MS: "1000"
