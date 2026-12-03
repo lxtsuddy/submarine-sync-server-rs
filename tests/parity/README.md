@@ -20,8 +20,8 @@ The server's log (stdout and stderr of every `serve` the suites start) is kept i
 `run.sh` empties it at the start of each run. The file is written from the container, so it belongs to root.
 
 Acceptance (phase 1): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` (with the dev DB)
-are clean, and `scripts/parity.sh` ends with `ALL SUITES PASS` twice in a row, with no 48-hex-digit string in
-`server.log` (`grep -E '[0-9a-f]{48}' target/parity/server.log` prints nothing). The `smoke-test` step first rewrites the
+are clean, and `scripts/parity.sh` ends with `ALL SUITES PASS` twice in a row, with no token-like string in
+`server.log` (`grep -oE '[0-9a-f]{48,}' target/parity/server.log | grep -vxE 'a+'` prints nothing; the access log records paths, and `api-test` sends a 3000-'a' path on purpose, while random tokens are never all 'a'). The `smoke-test` step first rewrites the
 TOML file with `write-toml.php` and stops waiting for the port if the server process has died.
 
 Phase 2 adds `admin-test` (the web admin panel) to the default list; acceptance is the same, with nine suites.

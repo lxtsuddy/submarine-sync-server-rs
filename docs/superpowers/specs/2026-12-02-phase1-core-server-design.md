@@ -23,8 +23,9 @@
 1. **設定只在啟動時載入**，執行期間不重新讀取。設定檔改用 **TOML**，鍵的結構與 `Config::defaults()` 相同；路徑由 `SUBMARINE_CONFIG_FILE` 指定，預設是執行檔所在目錄的 `config.toml`。
 2. **設定錯誤就拒絕啟動**：每一條問題寫到 stderr，exit code 1。不再回 500 `misconfigured`。`serve` 和所有 CLI 子指令都適用。
 3. **不支援 `mail.transport = mail`**（PHP 的 `mail()`）。只接受 `off` 和 `smtp`；設成 `mail` 算設定錯誤，錯誤訊息改為 `SUBMARINE_MAIL_TRANSPORT must be 'off' or 'smtp'.`。
-4. **新增 `listen` 設定**（env 名稱 `SUBMARINE_LISTEN`，預設 `0.0.0.0:8080`）。PHP 版由 Apache 負責監聽，所以沒有這個設定。
+4. **新增 `listen` 設定**（env 名稱 `SUBMARINE_LISTEN`，預設 `0.0.0.0:8080`）。PHP 版由 Apache 負責監聽，所以沒有這個設定。在 Docker 映像裡，如果 `SUBMARINE_LISTEN` 沒設、而且容器有 IPv6（`/proc/net/if_inet6` 存在），entrypoint 會把它設成 `[::]:8080`，對應 Apache `Listen 8080` 的雙棧行為（第三期）。
 5. **CLI 和設定錯誤訊息裡提到的 PHP 指令改成 Rust 指令**：`php bin/admin.php` → `submarine-sync-server admin`，`php bin/migrate.php` → `submarine-sync-server migrate`，`config.php` → `config.toml`。其餘文字照舊。
+6. **`serve` 自己寫 access log**（第三期）。PHP 版的 access log 由 Apache 寫；Rust 版由 `serve` 照 Apache 的格式 `%a %t "%m %U %H" %>s %B %Dus` 寫到 stdout，只記路徑，不記 query string。細節見 `docs/superpowers/specs/2026-12-03-phase3-deployment-design.md` 第 2 節。
 
 ## 第 1 節：整體結構
 
@@ -55,6 +56,7 @@ config.example.toml  內容對應 config.example.php
 - **路由不用 axum 的 Router 做比對。** 全部請求進一個 fallback handler，依照 `api.php` 的順序處理：全域限速 → 去掉 base_path → 比對管理面板 → 去掉 `/api` → `match (method, path)` 分派。管理面板的分支先預留給第二期；這一期遇到面板路徑時，照 PHP 在面板關閉時的行為處理（落到一般路由，最後回 404 `no_route`）。
 - **錯誤處理**：PHP 的「`sendError` 後直接 `exit`」改寫成 `Result<Response, ApiError>`，用 `?` 往外傳。`ApiError` 包含狀態碼、錯誤碼、訊息、額外欄位，以及額外 header（例如 `Retry-After`）。最外層對應 `api.php` 結尾的 catch：MySQL 錯誤碼 1020、1205、1213 回 503 `busy` 加 `Retry-After: 1`；其他錯誤回 500 `internal`，細節只寫進 log。
 - **log** 寫到 stderr，前綴和文字都跟 PHP 的 `error_log` 一樣（`[submarine] …`）。
+- **連線**（第三期）：`src/http/conn.rs` 自己的 accept loop，只開 HTTP/1。讀 request head（含 keep-alive 閒置）和每次等 body 資料都是 60 秒逾時，對應 Apache 的 `Timeout 60`。
 - **body 上限**：關掉 axum 預設的 2 MB 上限，改由 `body.rs` 照各端點自己的上限檢查。
 
 ## 第 2 節：請求處理與執行模型

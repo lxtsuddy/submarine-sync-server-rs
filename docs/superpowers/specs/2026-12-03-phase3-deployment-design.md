@@ -85,7 +85,7 @@ exec "$@"
 ### Caddyfile、.dockerignore
 
 - `Caddyfile` 照抄。
-- `.dockerignore`：排除 `.git`、`.gitignore`、`.gitattributes`、`.env`、`.env.*`（保留 `!.env.example`）、`config.toml`、`target`、`tests`、`docs`、`deploy`、`scripts`、`.github`、`.claude`、`.superpowers`、`docker-compose.yml`、`Caddyfile`、`setup.sh`、`install.sh`、`submarine-sync`、`.submarine-sync.lock`、`*.md`。
+- `.dockerignore`：白名單寫法，先 `*` 全部排除，只放行建置映像需要的東西：`Cargo.toml`、`Cargo.lock`、`schema.sql`、`config.example.toml`、`src`、`docker/entrypoint.sh`。其餘（`.env`、`config.toml`、`target`、`tests`、`docs`、`deploy` 等）一律不進建置 context。
 
 ### 程式碼：`cron --loop` 處理 SIGTERM
 
@@ -101,7 +101,7 @@ exec "$@"
 
 - `TcpListener::accept` 迴圈，每條連線用 `hyper_util::server::conn::auto::Builder`，**只開 HTTP/1**（`http1_only()`），對應 Apache 沒開 mod_http2 的情況。目前 axum 預設接受的 h2c 就不再支援。
 - `http1().timer(TokioTimer)` 加上 `header_read_timeout(60s)`：涵蓋第一個請求的 header，以及 keep-alive 之間的閒置。逾時就直接關連線。
-- body 逾時：把 `Incoming` 包成一個 body，每次 `poll_frame` 都有 60 秒期限，期限從上一個 frame（或請求開始）算起；逾時就回傳錯誤，handler 讀 body 會失敗，走既有的錯誤路徑。用 `Request::map` 在交給 router 之前包好。
+- body 逾時：把 `Incoming` 包成一個 body，每次 `poll_frame` 都有 60 秒期限，60 秒的閒置計時從 handler 第一次讀 body 時才開始，每收到一個 frame 就重新計時（不是從請求開始算起）；逾時就回傳錯誤，handler 讀 body 會失敗，走既有的錯誤路徑。用 `Request::map` 在交給 router 之前包好。
 - 每條連線把對方位址放進 request extensions 的 `ConnectInfo<SocketAddr>`，跟 `into_make_service_with_connect_info` 的效果一樣，`clientIp` 不受影響。
 - 在 `[::]` 上監聽時，IPv4 的連線會以 `::ffff:a.b.c.d` 出現。`pipeline.rs` 的 `handle` 本來就先把它還原成 IPv4，才交給 `clientIp`、`rateKeyIp`、trusted proxy 和面板的規則，跟 Apache 給 PHP 的 `REMOTE_ADDR` 一樣；access log 的 `%a` 用同樣的還原。整合測試要在 `[::]` 上開 server，用 IPv4 連進來，確認限速的 bucket 是 IPv4 位址（不是 `::ffff:0:0/64`）。
 - 收尾：SIGTERM 或 Ctrl-C 之後停止 accept，用 `hyper_util::server::graceful::GracefulShutdown` 通知連線收尾。進行中的請求和 spawn 出去的工作（`state.tasks`）共用 30 秒，跟現在一樣。
