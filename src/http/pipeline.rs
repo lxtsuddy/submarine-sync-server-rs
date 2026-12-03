@@ -68,6 +68,16 @@ impl Ctx {
         .await
     }
 
+    /// PHP's $_POST, for the admin panel (http::vars::read_post). Takes the body.
+    pub async fn read_post(&mut self) -> crate::http::vars::Vars {
+        let body = self
+            .body
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        crate::http::vars::read_post(body, &self.headers).await
+    }
+
     pub fn enable_compression(&mut self) {
         self.compression = true;
     }
@@ -223,7 +233,7 @@ pub fn strip_api(path: &str) -> String {
 }
 
 /// The catch block of api.php:794-808.
-fn db_error_reply(e: &sqlx::Error) -> Reply {
+pub(crate) fn db_error_reply(e: &sqlx::Error) -> Reply {
     if matches!(db::error_number(e), Some(1020 | 1205 | 1213)) {
         eprintln!("[submarine] busy: {e}");
         response::error_reply(503, "busy", "The server was busy; try again.")

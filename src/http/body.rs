@@ -130,7 +130,12 @@ mod tests {
         read_json(Some(axum::body::Body::from(b)), &h, max, comp)
             .await
             .map_err(|e| match e {
-                ApiError::Reply(r) => (r.status, r.body["error"].as_str().unwrap().to_string()),
+                ApiError::Reply(r) => {
+                    let crate::http::response::Payload::Json(b) = &r.body else {
+                        panic!()
+                    };
+                    (r.status, b["error"].as_str().unwrap().to_string())
+                }
                 ApiError::Db(_) => (0, "db".into()),
             })
     }

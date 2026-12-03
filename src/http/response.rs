@@ -10,9 +10,21 @@ use std::pin::Pin;
 
 pub type After = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
+/// What an answer carries: JSON (every API endpoint), or a page of the admin panel. A panel
+/// page goes out with the panel's own headers (admin-panel.php:71-81). A redirect is a page
+/// with no text.
+pub enum Payload {
+    Json(Value),
+    Html {
+        text: String,
+        nonce: String,
+        https: bool,
+    },
+}
+
 pub struct Reply {
     pub status: u16,
-    pub body: Value,
+    pub body: Payload,
     pub headers: Vec<(&'static str, String)>,
     pub after: Option<After>,
 }
@@ -21,7 +33,20 @@ impl Reply {
     pub fn json(status: u16, body: Value) -> Self {
         Reply {
             status,
-            body,
+            body: Payload::Json(body),
+            headers: Vec::new(),
+            after: None,
+        }
+    }
+    /// A page of the admin panel: its text, the CSP nonce of its style, and whether HSTS goes out.
+    pub fn html(status: u16, text: String, nonce: &str, https: bool) -> Self {
+        Reply {
+            status,
+            body: Payload::Html {
+                text,
+                nonce: nonce.to_string(),
+                https,
+            },
             headers: Vec::new(),
             after: None,
         }
@@ -103,11 +128,36 @@ pub fn client_takes_gzip(accept_encoding: Option<&str>) -> bool {
     false
 }
 
-/// The answer, with PHP's headers; gzipped when `compression` is on for this
+/// The answer, with PHP's headers. JSON is gzipped when `compression` is on for this
 /// endpoint, the client takes gzip and the JSON is 1024 bytes or more.
 pub fn render(reply: Reply, compression: bool, takes_gzip: bool) -> (Response, Option<After>) {
-    let json = crate::php::json_encode(&reply.body);
     let status = StatusCode::from_u16(reply.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut resp = match reply.body {
+        Payload::Json(v) => json_response(status, &v, compression, takes_gzip),
+        Payload::Html { text, nonce, https } => html_response(status, text, &nonce, https),
+    };
+    let h = resp.headers_mut();
+    for (k, v) in &reply.headers {
+        if let Ok(v) = HeaderValue::from_str(v) {
+            // setcookie() adds a line; header() replaces one.
+            if *k == "set-cookie" {
+                h.append(*k, v);
+            } else {
+                h.insert(*k, v);
+            }
+        }
+    }
+    (resp, reply.after)
+}
+
+/// Util::sendJson / jsonHeaders (the old render, unchanged but for the header loop).
+fn json_response(
+    status: StatusCode,
+    body: &Value,
+    compression: bool,
+    takes_gzip: bool,
+) -> Response {
+    let json = crate::php::json_encode(body);
     let (bytes, gz) = if compression && json.len() >= 1024 && takes_gzip {
         let mut e = GzEncoder::new(Vec::new(), Compression::new(6));
         let ok = e.write_all(json.as_bytes()).is_ok();
@@ -142,10 +192,34 @@ pub fn render(reply: Reply, compression: bool, takes_gzip: bool) -> (Response, O
     if gz {
         set("content-encoding", "gzip");
     }
-    for (k, v) in &reply.headers {
-        set(k, v);
+    resp
+}
+
+/// admin-panel.php:71-81.
+fn html_response(status: StatusCode, text: String, nonce: &str, https: bool) -> Response {
+    let mut resp = (status, text).into_response();
+    let h = resp.headers_mut();
+    let mut set = |k: &'static str, v: &str| {
+        if let Ok(v) = HeaderValue::from_str(v) {
+            h.insert(k, v);
+        }
+    };
+    set("content-type", "text/html; charset=utf-8");
+    set(
+        "content-security-policy",
+        &format!(
+            "default-src 'none'; style-src 'nonce-{nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        ),
+    );
+    set("x-frame-options", "DENY");
+    set("x-content-type-options", "nosniff");
+    set("referrer-policy", "no-referrer");
+    set("cache-control", "no-store");
+    set("x-robots-tag", "noindex, nofollow");
+    if https {
+        set("strict-transport-security", "max-age=63072000");
     }
-    (resp, reply.after)
+    resp
 }
 
 #[cfg(test)]
@@ -182,19 +256,64 @@ mod tests {
         let ApiError::Reply(rep) = err(404, "no_route", "Not found") else {
             panic!()
         };
-        assert_eq!(
-            rep.body,
-            json!({"error": "no_route", "message": "Not found"})
-        );
+        let Payload::Json(body) = &rep.body else {
+            panic!()
+        };
+        assert_eq!(body, &json!({"error": "no_route", "message": "Not found"}));
         let mut extra = serde_json::Map::new();
         extra.insert("x".into(), json!(1));
         let ApiError::Reply(rep) = err_extra(400, "a", "b", extra) else {
             panic!()
         };
+        let Payload::Json(body) = &rep.body else {
+            panic!()
+        };
         assert_eq!(
-            crate::php::json_encode(&rep.body),
+            crate::php::json_encode(body),
             r#"{"error":"a","message":"b","x":1}"#
         );
+    }
+
+    #[test]
+    fn panel_pages_have_the_panel_headers() {
+        let rep = Reply::html(401, "<p>x</p>".into(), "Tk9OQ0U=", false)
+            .header("set-cookie", "a=1")
+            .header("set-cookie", "b=2");
+        let (r, _) = render(rep, false, true);
+        assert_eq!(r.status(), 401);
+        assert_eq!(
+            h(&r, "content-type").as_deref(),
+            Some("text/html; charset=utf-8")
+        );
+        assert_eq!(
+            h(&r, "content-security-policy").as_deref(),
+            Some(
+                "default-src 'none'; style-src 'nonce-Tk9OQ0U='; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+            )
+        );
+        assert_eq!(h(&r, "x-frame-options").as_deref(), Some("DENY"));
+        assert_eq!(h(&r, "x-content-type-options").as_deref(), Some("nosniff"));
+        assert_eq!(h(&r, "referrer-policy").as_deref(), Some("no-referrer"));
+        assert_eq!(h(&r, "cache-control").as_deref(), Some("no-store"));
+        assert_eq!(h(&r, "x-robots-tag").as_deref(), Some("noindex, nofollow"));
+        assert_eq!(h(&r, "strict-transport-security"), None);
+        let cookies: Vec<&str> = r
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect();
+        assert_eq!(cookies, ["a=1", "b=2"]);
+
+        let rep = Reply::html(303, String::new(), "n", true).header("location", "/admin");
+        let (r, _) = render(rep, false, false);
+        assert_eq!(r.status(), 303);
+        assert_eq!(h(&r, "location").as_deref(), Some("/admin"));
+        assert_eq!(
+            h(&r, "strict-transport-security").as_deref(),
+            Some("max-age=63072000")
+        );
+        assert_eq!(h(&r, "content-encoding"), None);
     }
 
     #[test]
