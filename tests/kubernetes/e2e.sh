@@ -108,9 +108,13 @@ is "SUBMARINE_IN_DOCKER is empty (no Docker gateway rule)" "$(k exec deploy/subm
 
 echo "---- the admin panel"
 is "through port-forward (127.0.0.1 in the pod): the sign-in page" "$(curl -s http://127.0.0.1:18082/admin | grep -c 'Admin password')" 1
-is "another pod saying Host: localhost is not this machine" \
-  "$(k run curl-e2e --rm -i --quiet --restart=Never --image=submarine-sync-server:e2e --command -- \
-      curl -s -o /dev/null -w '%{http_code}' -H 'Host: localhost' http://submarine-sync-server:8080/admin 2>/dev/null | tr -d '\r')" 403
+# The pod runs to its end and its log is read once: "kubectl run -i" can print
+# the output twice (once attached, once from the log).
+k run curl-e2e --quiet --restart=Never --image=submarine-sync-server:e2e --command -- \
+    curl -s -o /dev/null -w '%{http_code}' -H 'Host: localhost' http://submarine-sync-server:8080/admin >/dev/null
+k wait --for=jsonpath='{.status.phase}'=Succeeded pod/curl-e2e --timeout=120s >/dev/null
+is "another pod saying Host: localhost is not this machine" "$(k logs pod/curl-e2e | tr -d '\r')" 403
+k delete pod curl-e2e --wait=false >/dev/null 2>&1
 
 echo
 [ $fails -eq 0 ] && echo "ALL PASS" || echo "$fails FAILED"
