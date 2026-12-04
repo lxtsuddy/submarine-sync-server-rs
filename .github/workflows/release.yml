@@ -13,7 +13,7 @@ jobs:
   version:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: The tag is the version in Cargo.toml
         if: github.event_name == 'push' && github.ref_type == 'tag'
         run: |
@@ -28,7 +28,7 @@ jobs:
     needs: version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: SUBMARINE_TEST_DISPOSABLE=1 sh tests/docker/e2e.sh
       - run: SUBMARINE_TEST_DISPOSABLE=1 sh tests/docker/ops-test.sh
       - run: SUBMARINE_TEST_DISPOSABLE=1 sh tests/kubernetes/e2e.sh
@@ -40,7 +40,7 @@ jobs:
       packages: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - id: v
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
       # The program is cross-compiled; the arm64 image's own "apt-get install

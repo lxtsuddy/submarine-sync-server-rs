@@ -22,7 +22,7 @@ jobs:
     env:
       SUBMARINE_TEST_DB_URL: mysql://submarine:submarine@127.0.0.1:13306/submarine_test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.97"
@@ -34,7 +34,7 @@ jobs:
   parity:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.97"
