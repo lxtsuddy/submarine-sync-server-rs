@@ -263,6 +263,7 @@ The files are in `deploy/kubernetes`, for `kubectl apply -k`:
 - `components/mariadb/`: a MariaDB in the cluster, as the compose file has one (one replica, a 5 GiB volume).
 - `overlays/with-mariadb/`: `base` and that MariaDB together.
 - `examples/ingress.yaml`: HTTPS with ingress-nginx and cert-manager.
+- `examples/k3s-caddy/`: everything above in one `deployment.yml`, for a single-node k3s with Caddy in front for HTTPS, and a guide to it in Traditional Chinese.
 
 1. **The secrets.** Copy `secret.example.yaml` out of the repository, keep the copy private, and fill it in: the database password (`openssl rand -hex 24`), MariaDB's root password (only with `overlays/with-mariadb`), the token pepper (`openssl rand -hex 32`), and the SMTP password and the admin panel's hash if you use them. For the hash, run `docker run --rm -it ghcr.io/lxtsuddy/submarine-sync-server-rs:1.0.0 submarine-sync-server admin hash-password` and take what is between its single quotes. Then:
    ```sh

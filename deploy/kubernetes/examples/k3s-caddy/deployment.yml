@@ -1,0 +1,322 @@
+# Submarine sync server：k3s 單機 + Caddy（HTTPS 由 Caddy 負責）的單檔部署。
+# 內容等同 deploy/kubernetes/overlays/with-mariadb，另外加上 Secret，並把
+# SUBMARINE_TRUSTED_PROXIES 設為 k3s 預設的 Pod 網段。說明見同目錄的 README.md。
+#
+# 套用前先填好下方 Secret 的三個必填值（README.md 第 2 步）。填好之後這個檔案
+# 就含有機密：chmod 600，不要 commit。
+#
+# Caddy 反向代理到：submarine-sync-server.submarine-sync.svc.cluster.local:8080
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: submarine-sync
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: submarine-sync-secrets
+  namespace: submarine-sync
+type: Opaque
+stringData:
+  # 必填：資料庫密碼（openssl rand -hex 24）。
+  SUBMARINE_DB_PASSWORD: ""
+  # 必填：MariaDB 的 root 密碼（openssl rand -hex 24）。
+  MARIADB_ROOT_PASSWORD: ""
+  # 必填：混入每個登入 token 雜湊的密鑰（openssl rand -hex 32）。之後絕對不要
+  # 更改，否則所有裝置都會被登出；備份時要和資料庫一起保存。
+  SUBMARINE_TOKEN_PEPPER: ""
+  # 選填：SMTP 密碼（SUBMARINE_MAIL_TRANSPORT 為 smtp 時）。
+  SUBMARINE_SMTP_PASSWORD: ""
+  # 選填：Web 管理面板的密碼雜湊；留空則面板關閉。產生方式見 README.md。
+  SUBMARINE_ADMIN_PASSWORD_HASH: ""
+---
+# 不屬於機密的設定。空字串表示使用伺服器的預設值。伺服器只在啟動時讀取設定：
+# 修改後執行 kubectl -n submarine-sync rollout restart deploy/submarine-sync-server
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: submarine-sync-config
+  namespace: submarine-sync
+data:
+  # 叢集內的 MariaDB（下方的 StatefulSet）。
+  SUBMARINE_DB_HOST: mariadb
+  SUBMARINE_DB_PORT: "3306"
+  SUBMARINE_DB_NAME: submarine
+  SUBMARINE_DB_USER: submarine
+  # invite：只有受邀的人；open：任何人，以郵件驗證碼註冊（需要設定郵件）。
+  SUBMARINE_SIGNUP: invite
+  SUBMARINE_MAX_ACCOUNTS: "0"
+  SUBMARINE_BASE_PATH: ""
+  SUBMARINE_TOKEN_TTL_DAYS: ""
+  # Caddy 的連線來源。k3s 預設 Pod 網段是 10.42.0.0/16；不論 Caddy 跑在 Pod
+  # 裡還是主機上，連到這個服務時的來源位址都在這一段內。若你的 k3s 用了別的
+  # --cluster-cidr，請改成那一段。留空的話，所有使用者會共用 Caddy 的速率
+  # 限制，管理面板也會因為看不出 HTTPS 而拒絕開啟。
+  SUBMARINE_TRUSTED_PROXIES: 10.42.0.0/16
+  SUBMARINE_CLIENT_IP_HEADER: X-Forwarded-For
+  SUBMARINE_KEYS_NEED_PASSWORD: ""
+  # off 或 smtp
+  SUBMARINE_MAIL_TRANSPORT: "off"
+  SUBMARINE_MAIL_FROM: ""
+  SUBMARINE_MAIL_FROM_NAME: Submarine sync
+  SUBMARINE_SMTP_HOST: ""
+  SUBMARINE_SMTP_PORT: "587"
+  SUBMARINE_SMTP_SECURITY: starttls
+  SUBMARINE_SMTP_USER: ""
+  SUBMARINE_SMTP_VERIFY_PEER: ""
+  SUBMARINE_MAIL_PER_HOUR: ""
+  # Caddy 會轉發所有路徑，管理面板的路徑也會被轉發：啟用面板時，請改成別人
+  # 猜不到的路徑。
+  SUBMARINE_ADMIN_PATH: /admin
+  # 透過 Caddy 時保持空白（Caddy 會告訴伺服器這是 HTTPS 連線）。
+  SUBMARINE_ADMIN_ALLOW_HTTP_LOCAL: ""
+  SUBMARINE_QUOTA_MB: "5"
+  SUBMARINE_QUOTA_RECORDS: ""
+  SUBMARINE_QUOTA_PROFILES: ""
+  SUBMARINE_QUOTA_SHARES: ""
+  SUBMARINE_LOGIN_FLOOR_MS: "1000"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mariadb
+  namespace: submarine-sync
+  labels:
+    app.kubernetes.io/name: mariadb
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: mariadb
+  ports:
+    - {name: mysql, port: 3306, targetPort: mysql}
+---
+# 單一副本的 MariaDB，資料放在 5 GiB 的 volume（k3s 預設的 local-path，
+# 在主機的 /var/lib/rancher/k3s/storage 下）。
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mariadb
+  namespace: submarine-sync
+  labels:
+    app.kubernetes.io/name: mariadb
+spec:
+  serviceName: mariadb
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mariadb
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mariadb
+    spec:
+      containers:
+        - name: mariadb
+          image: mariadb:11.4.12
+          env:
+            - {name: MARIADB_DATABASE, value: submarine}
+            - {name: MARIADB_USER, value: submarine}
+            - name: MARIADB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_DB_PASSWORD}
+            - name: MARIADB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: MARIADB_ROOT_PASSWORD}
+            - {name: MARIADB_AUTO_UPGRADE, value: "1"}
+          ports:
+            - {name: mysql, containerPort: 3306}
+          readinessProbe:
+            exec:
+              command: ["healthcheck.sh", "--connect", "--innodb_initialized"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/mysql}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 5Gi
+---
+# Caddy 代理到這個 Service：
+# submarine-sync-server.submarine-sync.svc.cluster.local:8080
+apiVersion: v1
+kind: Service
+metadata:
+  name: submarine-sync-server
+  namespace: submarine-sync
+  labels:
+    app.kubernetes.io/name: submarine-sync-server
+spec:
+  selector:
+    app.kubernetes.io/name: submarine-sync-server
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: submarine-sync-server
+  namespace: submarine-sync
+  labels:
+    app.kubernetes.io/name: submarine-sync-server
+spec:
+  # 可以開多個副本：速率限制、工作階段和鎖都在資料庫裡。但請在第一次部署
+  # 建好資料表之後再擴充。
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: submarine-sync-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: submarine-sync-server
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 33
+        runAsGroup: 33
+        seccompProfile:
+          type: RuntimeDefault
+      # 收到 SIGTERM 後，serve 最多再花 30 秒處理完進行中的請求。
+      terminationGracePeriodSeconds: 35
+      initContainers:
+        # 建立或更新資料表，最多等資料庫 90 秒。設定有誤時，錯誤會出現在這裡：
+        # kubectl -n submarine-sync logs deploy/submarine-sync-server -c migrate
+        - name: migrate
+          image: ghcr.io/lxtsuddy/submarine-sync-server-rs:1.0.0
+          command: ["submarine-sync-server", "migrate", "--wait=90"]
+          envFrom:
+            - configMapRef:
+                name: submarine-sync-config
+          env:
+            - name: SUBMARINE_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_DB_PASSWORD}
+            - name: SUBMARINE_TOKEN_PEPPER
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_TOKEN_PEPPER}
+            - name: SUBMARINE_SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_SMTP_PASSWORD, optional: true}
+            - name: SUBMARINE_ADMIN_PASSWORD_HASH
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_ADMIN_PASSWORD_HASH, optional: true}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      containers:
+        - name: app
+          image: ghcr.io/lxtsuddy/submarine-sync-server-rs:1.0.0
+          command: ["submarine-sync-server", "serve"]
+          ports:
+            - {name: http, containerPort: 8080}
+          envFrom:
+            - configMapRef:
+                name: submarine-sync-config
+          env:
+            # 映像檔中「Docker 閘道就是本機」的規則只適用於 Docker，這裡要關掉。
+            - name: SUBMARINE_IN_DOCKER
+              value: ""
+            - name: SUBMARINE_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_DB_PASSWORD}
+            - name: SUBMARINE_TOKEN_PEPPER
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_TOKEN_PEPPER}
+            - name: SUBMARINE_SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_SMTP_PASSWORD, optional: true}
+            - name: SUBMARINE_ADMIN_PASSWORD_HASH
+              valueFrom:
+                secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_ADMIN_PASSWORD_HASH, optional: true}
+          # 設定了 SUBMARINE_BASE_PATH 時，路徑要改成 <base path>/health。
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          # 只檢查有沒有在監聽：資料庫停擺時 /health 會失敗，但重啟伺服器並沒有幫助。
+          livenessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+# 每小時一次的清理（過期的登入、驗證碼、舊記錄）。同時只會跑一個。
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: submarine-sync-server-cron
+  namespace: submarine-sync
+  labels:
+    app.kubernetes.io/name: submarine-sync-server-cron
+spec:
+  schedule: "7 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: submarine-sync-server-cron
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 33
+            runAsGroup: 33
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: cron
+              image: ghcr.io/lxtsuddy/submarine-sync-server-rs:1.0.0
+              command: ["submarine-sync-server", "cron"]
+              envFrom:
+                - configMapRef:
+                    name: submarine-sync-config
+              env:
+                - name: SUBMARINE_DB_PASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_DB_PASSWORD}
+                - name: SUBMARINE_TOKEN_PEPPER
+                  valueFrom:
+                    secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_TOKEN_PEPPER}
+                - name: SUBMARINE_SMTP_PASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_SMTP_PASSWORD, optional: true}
+                - name: SUBMARINE_ADMIN_PASSWORD_HASH
+                  valueFrom:
+                    secretKeyRef: {name: submarine-sync-secrets, key: SUBMARINE_ADMIN_PASSWORD_HASH, optional: true}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tmp
+              emptyDir: {}
